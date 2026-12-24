@@ -1,0 +1,91 @@
+{
+  "format": 1,
+  "title": {
+    "en": "loopautogo",
+    "zh": "loopautogo"
+  },
+  "description": {
+    "en": "Official DSH plugin index for loopautogo: multi-agent orchestration with human approval gates.",
+    "zh": "loopautogo 的 DSH 插件官方索引：带人工审核的多 Agent 编排。"
+  },
+  "metadata": {
+    "categories": {
+      "developer-tools": {
+        "title": {
+          "en": "Developer tools",
+          "zh": "开发者工具"
+        }
+      }
+    },
+    "labels": {
+      "human-in-the-loop": {
+        "title": {
+          "en": "Human in the loop",
+          "zh": "人工审核"
+        }
+      },
+      "multi-agent": {
+        "title": {
+          "en": "Multi-agent",
+          "zh": "多 Agent"
+        }
+      }
+    },
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "loopautogo",
+      "title": {
+        "en": "loopautogo",
+        "zh": "loopautogo"
+      },
+      "description": {
+        "en": "Turn a conversation into a multi-agent workflow that runs Claude Code, Codex, OpenCode and other CLIs in parallel, pauses at human approval gates for pass or rework, and collects final artifacts. Includes a management page for executors, concurrency, timeouts, retries and review policy.",
+        "zh": "从对话生成多 Agent 编排任务，自动并行运行 Claude Code、Codex、OpenCode 等 CLI，在人工审核关口停下等待通过或退回返工，并收集最终产物。内嵌管理界面，可配置执行器、并发、超时、重试与审核流程。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNMTggMThjLTIuMi00LjQtNC41LTYuNi03LjQtNi42YTUuMSA1LjEgMCAwIDAgMCAxMC4yYzIuOSAwIDUuMi0yLjIgNy40LTYuNlptMCAwYzIuMiA0LjQgNC41IDYuNiA3LjQgNi42YTUuMSA1LjEgMCAwIDAgMC0xMC4yYy0yLjkgMC01LjIgMi4yLTcuNCA2LjZaIiBzdHJva2U9IiMyNTYzRUIiIHN0cm9rZS13aWR0aD0iMi42IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iMTgiIGN5PSIxOCIgcj0iMy40IiBmaWxsPSIjRjU5RTBCIi8+CiAgPGNpcmNsZSBjeD0iNy41IiBjeT0iMTgiIHI9IjIuMSIgZmlsbD0iIzBEOTQ4OCIvPgogIDxjaXJjbGUgY3g9IjI4LjUiIGN5PSIxOCIgcj0iMi4xIiBmaWxsPSIjN0MzQUVEIi8+Cjwvc3ZnPgo=",
+      "author": "namejlt",
+      "homepage": "https://github.com/namejlt/loopautogo#readme",
+      "repository": {
+        "url": "https://github.com/namejlt/loopautogo"
+      },
+      "metadata": {
+        "category": "developer-tools",
+        "keywords": [
+          "deepseek-harness",
+          "dsh",
+          "dsh-plugin",
+          "dsh-bundle",
+          "loopautogo",
+          "agent-orchestration",
+          "multi-agent",
+          "human-in-the-loop",
+          "ai-agents",
+          "developer-tools",
+          "cli-orchestrator",
+          "workflow-automation"
+        ],
+        "labels": [
+          "human-in-the-loop",
+          "multi-agent"
+        ],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798097594,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/namejlt/loopautogo",
+            "commit": "7f1ccdc06fce2407ebb85132bbefb59b9baa5815"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.5"
+          }
+        }
+      ]
+    }
+  ]
+}
