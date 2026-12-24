@@ -1,7 +1,7 @@
 # loopautogo 发布与 DSH 发现
 
 > 仓库：<https://github.com/namejlt/loopautogo>。包名、bundle 行名、工具名、侧栏/主页面 key 均为
-> `loopautogo`。旧开发名 `dsh-loopforge` 已不再使用。
+> `loopautogo`。
 
 ## DSH 能发现什么
 

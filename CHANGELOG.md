@@ -10,7 +10,8 @@
   plan/node. Claude Code and DSH additionally receive the per-attempt artifact directory via `--add-dir`.
 - Added Codex argv regression test; verified with a second real Codex run: builder finished first attempt,
   wrote required `implementation.md`, and reporter wrote `delivery.md`; no approval-request rejection warnings.
-- Added real-CLI validation report (`docs/VALIDATION-CODEX.md`) with the generated live world-map evidence.
+- Recorded real-CLI validation in `docs/VALIDATION.md` with the generated live world-map evidence.
+- Documentation consolidated to current project design, release and validation only; historical research/review snapshots removed.
 
 ## 0.2.0 — 2026-12-24
 
