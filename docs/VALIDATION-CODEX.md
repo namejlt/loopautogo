@@ -86,7 +86,9 @@ builder/reporter 报告无法写入
 
 ## 4. 最终状态
 
-- 版本升级至 `0.2.1`，发布/索引流程同 [PUBLISHING.md](PUBLISHING.md)。完整测试 81/81。
+- 版本升级至 `0.2.1`：修复提交 `af0cfc7`，市场索引提交 `3cf3432`；远端 `main`=`3cf3432`，
+  DSH 已从 GitHub 固定提交 `af0cfc751429a038424089e9c530aa77a6572230` 重装 `loopautogo@0.2.1`，
+  `application: applied`。完整测试 81/81（约13.4s），发布流程同 [PUBLISHING.md](PUBLISHING.md)。
 - 真实世界地图 run 已成功并生成最终报告；产物项目保留供本地 `node server.mjs` 打开。
 - 调试服务器和验证期间的临时进程由 lead 停止；模型生成的 worldmap-demo 与 contract-check 在插件
   仓库之外，不会随插件 commit 混入。
