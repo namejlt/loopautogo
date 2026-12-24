@@ -24,7 +24,7 @@ export const PROVIDER_PERMISSION_OPTIONS = {
 export const DEFAULT_SETTINGS = Object.freeze({
   defaultProvider: 'auto',
   maxParallel: 2,
-  nodeTimeoutSec: 900,
+  nodeTimeoutSec: 1800,
   maxAttempts: 2,
   autoStartPlans: true,
   allowScriptNodes: false,

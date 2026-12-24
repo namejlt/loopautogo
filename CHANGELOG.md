@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 — 2026-12-24
+
+- **Real Codex CLI fixes**: `codex exec` now receives `--config approval_policy="never"` so non-interactive
+  workers do not try to ask a human and reject their own commands; it also gets `--add-dir <attempt artifact dir>`
+  as an extra writable root so contract deliverables can be collected instead of silently falling back to stdout.
+- **Realistic coding-task timeout**: default node timeout raised from 900s to 1800s after a real Codex world-map
+  build needed slightly over 15 minutes for its first comprehensive pass. Still configurable 10–7200s per
+  plan/node. Claude Code and DSH additionally receive the per-attempt artifact directory via `--add-dir`.
+- Added Codex argv regression test; verified with a second real Codex run: builder finished first attempt,
+  wrote required `implementation.md`, and reporter wrote `delivery.md`; no approval-request rejection warnings.
+- Added real-CLI validation report (`docs/VALIDATION-CODEX.md`) with the generated live world-map evidence.
+
 ## 0.2.0 — 2026-12-24
 
 - **Chat launch**: added a native `conversation.input.left` control that opens loopautogo with the current

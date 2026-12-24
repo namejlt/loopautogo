@@ -730,7 +730,7 @@ export class OrchestratorEngine {
     const done = new Promise((resolve) => { resolveDone = resolve; });
     const entry = { controller, done, nodeId, attempt };
     this.controllers.set(key, entry);
-    const timeoutMs = Math.max(10, Number(def.timeoutSec ?? run.policy?.nodeTimeoutSec ?? this.settings.nodeTimeoutSec ?? 900)) * 1000;
+    const timeoutMs = Math.max(10, Number(def.timeoutSec ?? run.policy?.nodeTimeoutSec ?? this.settings.nodeTimeoutSec ?? 1800)) * 1000;
     const timer = setTimeout(() => controller.abort(timeoutError(timeoutMs)), timeoutMs);
     timer.unref?.();
     const artifactDir = path.join(this.store.artifactsDir, run.id, nodeId, `attempt-${attempt}`);

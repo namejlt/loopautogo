@@ -127,7 +127,7 @@ export function generatePlanFromBrief(input = {}, settingsInput = DEFAULT_SETTIN
   const maxParallel = clampInt(input.maxParallel, 1, 8, settings.maxParallel ?? 2);
   const policy = {
     maxParallel,
-    nodeTimeoutSec: clampInt(input.nodeTimeoutSec, 10, 7200, settings.nodeTimeoutSec ?? 900),
+    nodeTimeoutSec: clampInt(input.nodeTimeoutSec, 10, 7200, settings.nodeTimeoutSec ?? 1800),
     maxAttempts: clampInt(input.maxAttempts, 1, 5, settings.maxAttempts ?? 2),
     allowScripts: false,
   };
@@ -421,7 +421,7 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
   const rawPolicy = input.policy && typeof input.policy === 'object' ? input.policy : {};
   const policy = {
     maxParallel: clampInt(rawPolicy.maxParallel, 1, 8, settings.maxParallel ?? 2),
-    nodeTimeoutSec: clampInt(rawPolicy.nodeTimeoutSec, 10, 7200, settings.nodeTimeoutSec ?? 900),
+    nodeTimeoutSec: clampInt(rawPolicy.nodeTimeoutSec, 10, 7200, settings.nodeTimeoutSec ?? 1800),
     maxAttempts: clampInt(rawPolicy.maxAttempts, 1, 5, settings.maxAttempts ?? 2),
     allowScripts: rawPolicy.allowScripts === true && settings.allowScriptNodes === true,
   };

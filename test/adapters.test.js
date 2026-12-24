@@ -401,6 +401,46 @@ test('runAgentProvider executes a fake native Codex entry and maps exit-0 empty/
   }
 });
 
+test('real Codex argv sets non-interactive approval policy and artifactDir write root', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'loopautogo-codex-argv-'));
+  try {
+    const probe = path.join(temp, 'argv.json');
+    const file = path.join(temp, 'codex-argv.cjs');
+    await fs.writeFile(file, [
+      "require('node:fs').writeFileSync(process.env.LOOPAUTOGO_ARGV_PROBE, JSON.stringify(process.argv.slice(2)));",
+      "process.stdout.write(JSON.stringify({ type: 'thread.started', model: 'argv-probe' }) + '\\n');",
+      "process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'argv probe ok' } }) + '\\n');",
+      "process.stdout.write(JSON.stringify({ type: 'turn.completed' }) + '\\n');",
+    ].join('\n'), 'utf8');
+    const workspace = path.join(temp, 'project');
+    const artifactDir = path.join(temp, 'run-artifacts', 'builder', 'attempt-1');
+    await fs.mkdir(workspace, { recursive: true });
+    await fs.mkdir(artifactDir, { recursive: true });
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    settings.providers.codex = { ...settings.providers.codex, executable: file, permission: 'workspace-write' };
+    process.env.LOOPAUTOGO_ARGV_PROBE = probe;
+    const result = await runAgentProvider({
+      provider: 'codex', prompt: '真实 Codex 参数回归', workspace, artifactDir, node: {}, nodeDef: {}, attempt: 1,
+      goal: 'argv', signal: new AbortController().signal, settings, registry: new AdapterRegistry(),
+    });
+    assert.equal(result.text, 'argv probe ok');
+    const argv = JSON.parse(await fs.readFile(probe, 'utf8'));
+    // Electron may prepend its bootstrap script to process.argv; locate the
+    // Codex subcommand instead of assuming a fixed zero index.
+    assert.ok(argv.indexOf('exec') >= 0, 'Codex exec subcommand must be present');
+    assert.ok(argv.includes('--json'));
+    assert.equal(argv[argv.indexOf('-s') + 1], 'workspace-write');
+    assert.equal(argv[argv.indexOf('--config') + 1], 'approval_policy="never"');
+    assert.equal(argv[argv.indexOf('--add-dir') + 1], artifactDir);
+    assert.ok(argv.includes('--skip-git-repo-check'));
+    assert.equal(argv[argv.indexOf('-C') + 1], workspace);
+    assert.equal(argv.at(-1), '-');
+  } finally {
+    delete process.env.LOOPAUTOGO_ARGV_PROBE;
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 40 });
+  }
+});
+
 test('runProcess captures stdout, stderr, and nonzero exit codes independently', async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'loopautogo-proc-'));
   try {

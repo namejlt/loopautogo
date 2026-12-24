@@ -14,7 +14,7 @@ test('loopautogo package exposes DSH bundle, client, marketplace metadata and ma
   const pkg = await readJson('package.json');
   assert.equal(pkg.name, 'loopautogo');
   assert.notEqual(pkg.private, true);
-  assert.equal(pkg.version, '0.2.0');
+  assert.equal(pkg.version, '0.2.1');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.5');
@@ -57,7 +57,7 @@ test('build-market-index emits a DSH format-1 Git-pinned index with matching ico
     const svg = Buffer.from(plugin.icon.split(',')[1], 'base64').toString('utf8');
     assert.match(svg, /^<svg\b/);
     const version = plugin.versions[0];
-    assert.equal(version.version, '0.2.0');
+    assert.equal(version.version, '0.2.1');
     assert.equal(version.publishTimestamp, 1700000000);
     assert.deepEqual(version.engines, { dsh: '^0.3.0-rc.5' });
     assert.deepEqual(version.source, { type: 'git', url: 'https://github.com/namejlt/loopautogo', commit });

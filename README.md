@@ -180,6 +180,11 @@ git+https://github.com/namejlt/loopautogo.git#<index.json 中固定的 commit>
 | `dsh` | DeepSeek Harness | `--profile headless --json --approval-policy never -`，stdin 正文 | `workspace-write` |
 | `mock` | 本地模拟 | 进程内确定性输出；不调用模型 | — |
 
+Codex headless 调用显式设置 `--config approval_policy="never"`（仍保留用户选的 `-s workspace-write`
+等沙箱），避免非交互子进程尝试请求人工审批而拒绝自身命令；Codex/Claude Code/DSH 同时通过
+`--add-dir <本次尝试产物目录>` 仅开放该外部报告目录供契约产物落盘。复杂任务默认节点超时 1800 秒。
+真实 Codex 端到端证据见 [VALIDATION-CODEX.md](docs/VALIDATION-CODEX.md)。
+
 Windows 上 Node 不能直接 `spawn` `.cmd`，本插件会从 npm/nvm shim 推导原生入口：
 Claude Code/OpenCode 的原生 `.exe`、Codex 的包内 `node.exe + codex.js`、DSH 的 Electron
 可执行文件 + `app.asar/.../dsh-desktop-host/lib/cli.js`。用户在设置中填写的可执行文件优先。
@@ -195,7 +200,7 @@ Claude Code/OpenCode 的原生 `.exe`、Codex 的包内 `node.exe + codex.js`、
 | --- | --- | --- |
 | 默认执行器 | `auto` | `auto`、`mock` 或 Claude Code/Codex/OpenCode/DSH；改完对之后新开节点生效 |
 | 全局并发 | 2 | 1–8；实际并发 = min(全局, 运行快照的 `maxParallel`) |
-| 节点超时 | 900 秒 | 10–7200；超时由宿主中止该节点的子进程树 |
+| 节点超时 | 1800 秒 | 10–7200；超时由宿主中止该节点的子进程树。复杂编码任务默认给 30 分钟，仍可按任务调整 |
 | 节点最大尝试 | 2 | 1–5；仅自动重试执行失败/超时节点，不重试人工退回 |
 | 生成后自动开始 | 开 | 模型工具未显式传 `start` 时的默认 |
 | 允许脚本节点 | **关** | 开启后自定义 DAG 的 `script` 节点可执行任意本机命令；仅在信任计划时启用 |

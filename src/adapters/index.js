@@ -267,9 +267,15 @@ function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir 
   if (id === 'claude-code') {
     args = ['-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--permission-mode', permission];
     if (model) args.push('--model', model);
+    // Contract artifacts live outside the project workspace; grant only that
+    // per-attempt directory without changing the configured permission mode.
+    args.push('--add-dir', artifactDir);
     stdinText = `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } })}\n`;
   } else if (id === 'codex') {
-    args = ['exec', '--json', '-s', permission, '--skip-git-repo-check', '-C', workspace];
+    // codex exec is non-interactive: without approval_policy=never it tries
+    // to ask a human and rejects its own commands. Also add the artifact dir
+    // as a writable root so contract files can be collected under sandbox.
+    args = ['exec', '--json', '-s', permission, '--config', 'approval_policy="never"', '--add-dir', artifactDir, '--skip-git-repo-check', '-C', workspace];
     if (model) args.push('-m', model);
     args.push('-');
     stdinText = prompt;
@@ -282,7 +288,7 @@ function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir 
     }
     args.push('--', prompt);
   } else if (id === 'dsh') {
-    args = ['--profile', 'headless', '--json', '--permission-mode', permission, '--approval-policy', 'never', '-'];
+    args = ['--profile', 'headless', '--json', '--permission-mode', permission, '--approval-policy', 'never', '--add-dir', artifactDir, '-'];
     // DSH headless has no --model flag (verified from its help); it uses the
     // selected headless profile's own model route. Do not inject an invalid flag.
     stdinText = prompt;

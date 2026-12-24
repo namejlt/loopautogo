@@ -14,6 +14,9 @@
 > 提交 `1156b62` 后重新生成 index.json 并复跑：**80 tests / 80 pass / 0 fail / 0 skipped / 0 cancelled**，
 > lead 实测耗时约 **15.8 s**（退出码 0）。
 
+> Lead v0.2.1 补充（真实 Codex 修复）：新增 Codex argv 回归，断言 approval_policy="never" 与
+> artifactDir `--add-dir`；全套 lead 独立复跑 **81 / 81 通过**，约 15.6 s。
+
 - 日期：2026-12-24
 - 环境：Windows，Node.js v26.15.1
 - 测试框架：`node:test` + `node:assert/strict`，无第三方测试依赖
