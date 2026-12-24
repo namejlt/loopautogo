@@ -1,11 +1,16 @@
 import path from 'node:path';
 import { LoopAutoGoError } from './errors.js';
 import { DEFAULT_SETTINGS, PROVIDER_IDS } from './settings.js';
+import {
+  buildBuiltinTemplateNodes, builtinTemplateSummaries, resolveBuiltinTemplateId, stripApprovalGates,
+} from './templates.js';
 
 const NODE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/;
 const ARTIFACT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const PROVIDERS = new Set(['auto', 'mock', ...PROVIDER_IDS]);
 const NODE_TYPES = new Set(['agent', 'human_gate', 'script']);
+const TEMPLATE_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const PLACEHOLDER = /\{\{\s*(goal|conversation|title)\s*\}\}/g;
 
 /**
  * Extract task-bearing turns from DSH session events: a human user message or
@@ -85,6 +90,11 @@ const ROLE_LABELS = {
   tester: '测试工程师',
   reviewer: '独立评审员',
   reporter: '交付汇总员',
+  analyst: '需求分析师',
+  investigator: '调查工程师',
+  security: '安全工程师',
+  documentarian: '文档工程师',
+  release: '发布工程师',
   human: '人工审核员',
 };
 
@@ -106,7 +116,12 @@ export function generatePlanFromBrief(input = {}, settingsInput = DEFAULT_SETTIN
   }
   const effectiveGoal = goal || titleFromGoal(conversation, '完成对话中的开发任务');
   const title = String(input.title ?? '').trim().slice(0, 120) || titleFromGoal(effectiveGoal);
-  const template = ['standard', 'quick'].includes(input.template) ? input.template : 'standard';
+  const requested = input.template === undefined || input.template === null || input.template === ''
+    ? 'standard' : String(input.template).trim().toLowerCase();
+  const templateId = resolveBuiltinTemplateId(requested);
+  if (!templateId) {
+    throw new LoopAutoGoError(`未知内置工作流模板：${String(requested)}`, { code: 'INVALID_TEMPLATE' });
+  }
   const provider = PROVIDERS.has(input.provider) ? input.provider : PROVIDERS.has(settings.defaultProvider) ? settings.defaultProvider : 'auto';
   const includeApproval = input.includeApproval !== false;
   const maxParallel = clampInt(input.maxParallel, 1, 8, settings.maxParallel ?? 2);
@@ -116,145 +131,143 @@ export function generatePlanFromBrief(input = {}, settingsInput = DEFAULT_SETTIN
     maxAttempts: clampInt(input.maxAttempts, 1, 5, settings.maxAttempts ?? 2),
     allowScripts: false,
   };
-  const source = {
+  const source = makeSource(input, conversation);
+  const nodes = buildBuiltinTemplateNodes(templateId, { provider, includeApproval });
+  return validateWorkflow({
+    title,
+    goal: effectiveGoal,
+    template: templateId,
+    workspace: typeof input.workspace === 'string' ? input.workspace.trim() : '',
+    source,
+    conversationContext: conversation,
+    policy,
+    nodes,
+    edges: [],
+  }, { settings, partial: true });
+}
+
+/**
+ * Validate a reusable custom template skeleton against the same workflow rules
+ * as runtime plans. Placeholders {{goal}}, {{title}}, {{conversation}} are
+ * resolved only when the template is instantiated.
+ */
+export function validateCustomTemplateWorkflow(rawWorkflow, settingsInput = DEFAULT_SETTINGS) {
+  if (!rawWorkflow || typeof rawWorkflow !== 'object' || Array.isArray(rawWorkflow)) {
+    throw invalid('自定义模板的 workflow 必须是对象');
+  }
+  let workflow;
+  try {
+    workflow = structuredClone({
+      ...(Array.isArray(rawWorkflow.nodes) ? { nodes: rawWorkflow.nodes } : { nodes: rawWorkflow.nodes }),
+      ...(rawWorkflow.edges !== undefined ? { edges: rawWorkflow.edges } : {}),
+      ...(rawWorkflow.policy !== undefined ? { policy: rawWorkflow.policy } : {}),
+    });
+  } catch {
+    throw invalid('自定义模板 workflow 必须是可序列化的 JSON 对象');
+  }
+  const bytes = Buffer.byteLength(JSON.stringify(workflow), 'utf8');
+  if (bytes > 64 * 1024) {
+    throw new LoopAutoGoError('自定义模板 workflow 过大（上限 64 KiB）', { code: 'TEMPLATE_TOO_LARGE' });
+  }
+  const probe = instantiateCustomTemplate(
+    { id: 'custom-preview', title: '示例流程', workflow },
+    { goal: '示例研发目标', conversation: '示例对话上下文（保存时校验）', provider: 'auto' },
+    settingsInput,
+  );
+  return {
+    workflow,
+    summary: {
+      nodeCount: probe.nodes.length,
+      gateCount: probe.nodes.filter((node) => node.type === 'human_gate').length,
+      agentCount: probe.nodes.filter((node) => node.type === 'agent').length,
+    },
+  };
+}
+
+/**
+ * Fill a stored workflow skeleton with the actual conversation/task and freeze
+ * it through validateWorkflow. Template authors may use {{goal}}, {{title}},
+ * and {{conversation}} in any string field. Nodes left on provider "auto"
+ * follow the selected provider; explicitly chosen providers are preserved.
+ */
+export function instantiateCustomTemplate(template, input = {}, settingsInput = DEFAULT_SETTINGS) {
+  const settings = { ...DEFAULT_SETTINGS, ...settingsInput };
+  if (!template || typeof template !== 'object' || typeof template.workflow !== 'object') {
+    throw invalid('自定义模板记录无效');
+  }
+  const templateId = String(template.id ?? '');
+  if (!TEMPLATE_ID.test(templateId)) throw invalid('自定义模板 ID 不合法');
+  const goal = String(input.goal ?? '').trim();
+  const conversation = conversationToText(input.conversation ?? input.messages ?? '');
+  if (!goal && !conversation) {
+    throw new LoopAutoGoError('请描述目标，或提供一段对话作为编排依据', { code: 'EMPTY_BRIEF' });
+  }
+  const effectiveGoal = goal || titleFromGoal(conversation, '完成对话中的开发任务');
+  const title = String(input.title ?? '').trim().slice(0, 120) || titleFromGoal(effectiveGoal);
+  const provider = PROVIDERS.has(input.provider) ? input.provider : PROVIDERS.has(settings.defaultProvider) ? settings.defaultProvider : 'auto';
+  let raw;
+  try {
+    raw = substituteVariables(structuredClone(template.workflow), {
+      goal: effectiveGoal, title, conversation,
+    });
+  } catch {
+    throw invalid('自定义模板 workflow 必须是可序列化的 JSON 对象');
+  }
+  if (!raw || typeof raw !== 'object') throw invalid('自定义模板 workflow 必须是对象');
+  if (Array.isArray(raw.nodes)) {
+    for (const node of raw.nodes) {
+      if (!node || typeof node !== 'object') continue;
+      if (node.type === 'agent' && (node.provider === undefined || node.provider === null || node.provider === '' || node.provider === 'auto')) {
+        node.provider = provider;
+      }
+    }
+  }
+  const policy = raw.policy && typeof raw.policy === 'object' && !Array.isArray(raw.policy) ? { ...raw.policy } : {};
+  for (const key of ['maxParallel', 'nodeTimeoutSec', 'maxAttempts']) {
+    if (input[key] !== undefined) policy[key] = input[key];
+  }
+  let base = validateWorkflow({
+    ...raw,
+    title,
+    goal: effectiveGoal,
+    template: templateId,
+    workspace: typeof input.workspace === 'string' ? input.workspace.trim() : '',
+    source: makeSource(input, conversation),
+    conversationContext: conversation,
+    policy,
+  }, { settings, partial: true });
+  if (input.includeApproval === false) {
+    const stripped = stripApprovalGates(base.nodes);
+    if (stripped.length === 0) {
+      throw new LoopAutoGoError('移除人工关卡后工作流没有可执行节点', { code: 'INVALID_TEMPLATE' });
+    }
+    base = validateWorkflow({ ...base, nodes: stripped, edges: [] }, { settings, partial: true });
+  }
+  return base;
+}
+
+function makeSource(input, conversation) {
+  return {
     kind: input.source?.kind === 'conversation' ? 'conversation' : 'brief',
     ...(input.source?.sessionId ? { sessionId: String(input.source.sessionId).slice(0, 200) } : {}),
     ...(conversation ? { excerpt: conversation.slice(0, 2400) } : {}),
   };
-  const nodes = [];
-  const add = (node) => {
-    nodes.push({
-      id: node.id,
-      title: node.title,
-      type: node.type,
-      role: node.role,
-      provider: node.type === 'agent' ? node.provider ?? provider : undefined,
-      instructions: node.instructions,
-      dependsOn: node.dependsOn ?? [],
-      artifacts: node.artifacts ?? [],
-      ...(node.rejectTo ? { rejectTo: node.rejectTo } : {}),
-    });
-  };
+}
 
-  if (template === 'quick') {
-    add({
-      id: 'builder',
-      title: '实现与验证',
-      type: 'agent',
-      role: 'builder',
-      instructions: [
-        '直接完成用户目标所需的最小完整改动，并在本地执行与改动风险相称的验证。',
-        '记录改动文件、关键设计决定、实际运行的检查与结果；不得把未运行的检查写成通过。',
-        '如果信息不足，自主做出合理假设并将其显式记录。',
-      ].join('\n'),
-      artifacts: defaultArtifacts('implementation.md', '实现报告'),
-    });
-    add({
-      id: 'reporter',
-      title: '交付汇总',
-      type: 'agent',
-      role: 'reporter',
-      dependsOn: ['builder'],
-      instructions: [
-        '把实现结果整理成面向验收人的交付说明：完成了什么、如何验证、产物在哪里、仍有哪些限制。',
-        '只陈述实际有证据的结果，保留重要风险与未验证项。',
-      ].join('\n'),
-      artifacts: defaultArtifacts('delivery.md', '交付说明'),
-    });
-  } else {
-    add({
-      id: 'architect',
-      title: '方案设计',
-      type: 'agent',
-      role: 'architect',
-      instructions: [
-        '先理解用户目标与约束，形成可直接执行的技术方案，不要停留在泛泛建议。',
-        '方案至少包含：范围与非目标、关键接口/数据结构、实施步骤、验证方式、风险与权衡。',
-        '优先沿用现有技术栈和约定；如需求有歧义，明确记录你采用的假设。',
-      ].join('\n'),
-      artifacts: defaultArtifacts('01-design.md', '方案设计'),
-    });
-    add({
-      id: 'builder',
-      title: '开发实现',
-      type: 'agent',
-      role: 'builder',
-      dependsOn: ['architect'],
-      instructions: [
-        '按照上游方案完成用户目标所需的最小完整实现，补齐必要的测试与错误处理。',
-        '自行运行与改动风险相称的构建或测试，并如实记录命令、退出状态与结果。',
-        '记录修改的文件、关键决定、现实限制；不要声称没有运行过的验证已通过。',
-      ].join('\n'),
-      artifacts: defaultArtifacts('02-implementation.md', '实现报告'),
-    });
-    add({
-      id: 'tester',
-      title: '并行 · 测试验证',
-      type: 'agent',
-      role: 'tester',
-      dependsOn: ['builder'],
-      instructions: [
-        '独立验证实现是否满足目标：检查并运行相关测试，补充关键边界/回归验证。',
-        '不要修改实现代码；如发现问题，给出可复现步骤、证据和严重级别。',
-        '报告必须列出执行的检查、实际结果、未覆盖项与结论（通过 / 有风险 / 不通过）。',
-      ].join('\n'),
-      artifacts: defaultArtifacts('03-test-report.md', '测试验证报告'),
-    });
-    add({
-      id: 'reviewer',
-      title: '并行 · 独立评审',
-      type: 'agent',
-      role: 'reviewer',
-      dependsOn: ['builder'],
-      instructions: [
-        '以独立代码评审视角检查实现：正确性、回归风险、安全边界、可维护性与需求符合度。',
-        '不要修改实现代码。每个问题给出证据（文件/位置/行为）、影响、严重级别与建议。',
-        '结论必须明确；如果没有阻塞问题，也要写明剩余风险与未验证项。',
-      ].join('\n'),
-      artifacts: defaultArtifacts('04-review-report.md', '独立评审报告'),
-    });
-    add({
-      id: 'reporter',
-      title: '交付汇总',
-      type: 'agent',
-      role: 'reporter',
-      dependsOn: ['tester', 'reviewer'],
-      instructions: [
-        '综合实现、测试与评审结果，形成给验收人的最终交付说明。',
-        '包含：目标完成情况、关键改动、验证证据、评审发现及处理状态、产物清单、限制与后续风险。',
-        '如果测试或评审发现阻塞问题，必须如实列为未通过，不能用模糊措辞掩盖。',
-      ].join('\n'),
-      artifacts: defaultArtifacts('05-delivery.md', '交付说明'),
-    });
+function substituteVariables(value, variables) {
+  if (typeof value === 'string') {
+    return value.replace(PLACEHOLDER, (_match, key) => variables[key] ?? '');
   }
-
-  if (includeApproval) {
-    add({
-      id: 'approval',
-      title: '人工验收',
-      type: 'human_gate',
-      role: 'human',
-      dependsOn: ['reporter'],
-      rejectTo: 'builder',
-      instructions: '请检查交付说明、测试证据、评审结论与最终产物。通过后流程才会标记为成功；如需修改，请填写返工意见退回开发实现。',
-      artifacts: [],
-    });
+  if (Array.isArray(value)) return value.map((item) => substituteVariables(item, variables));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      out[key] = substituteVariables(item, variables);
+    }
+    return out;
   }
-
-  return validateWorkflow(
-    {
-      title,
-      goal: effectiveGoal,
-      template,
-      workspace: typeof input.workspace === 'string' ? input.workspace.trim() : '',
-      source,
-      conversationContext: conversation,
-      policy,
-      nodes,
-      edges: [],
-    },
-    { settings, partial: true },
-  );
+  return value;
 }
 
 /**
@@ -270,7 +283,7 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
   const goal = clean(input.goal, 'goal', 12000);
   if (!goal) throw invalid('工作流缺少 goal');
   const workspace = clean(input.workspace ?? '', 'workspace', 1000);
-  const template = ['standard', 'quick', 'custom'].includes(input.template) ? input.template : 'custom';
+  const template = typeof input.template === 'string' && TEMPLATE_ID.test(input.template) ? input.template : 'custom';
   const seen = new Set();
   const nodesById = new Map();
   const rawEdges = [];
@@ -346,6 +359,32 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
     if (raw.type === 'human_gate') {
       const rejectTo = raw.rejectTo == null ? '' : String(raw.rejectTo).trim();
       if (rejectTo) normalized.rejectTo = rejectTo;
+      if (raw.checklist !== undefined) {
+        if (!Array.isArray(raw.checklist)) throw invalid(`人工关口 ${id} 的 checklist 必须是字符串数组`);
+        if (raw.checklist.length > 12) throw invalid(`人工关口 ${id} 的 checklist 最多 12 项`);
+        const checklist = [];
+        for (const item of raw.checklist) {
+          if (typeof item !== 'string') throw invalid(`人工关口 ${id} 的 checklist 只能包含字符串`);
+          const text = item.trim();
+          if (!text || text.length > 300) throw invalid(`人工关口 ${id} 的 checklist 项必须为 1–300 个字符`);
+          if (checklist.includes(text)) throw invalid(`人工关口 ${id} 的 checklist 不能包含重复项`);
+          checklist.push(text);
+        }
+        if (checklist.length) normalized.checklist = checklist;
+      }
+      if (raw.requireComment !== undefined) {
+        if (typeof raw.requireComment !== 'boolean') throw invalid(`人工关口 ${id} 的 requireComment 必须是布尔值`);
+        if (raw.requireComment) normalized.requireComment = true;
+      }
+    } else {
+      // The field name itself is gate-only: even [] / "x" / null on an
+      // agent or script node is a malformed declaration, not "no checklist".
+      if (raw.checklist !== undefined) throw invalid('checklist 只能定义在人工关口节点');
+      // requireComment is a gate-only boolean; false is the normalized no-op
+      // and remains tolerated on legacy/custom non-gate nodes.
+      if (raw.requireComment !== undefined && raw.requireComment !== false) {
+        throw invalid('requireComment 只能定义在人工关口节点');
+      }
     }
     nodesById.set(id, normalized);
   }

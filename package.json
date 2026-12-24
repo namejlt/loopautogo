@@ -1,7 +1,7 @@
 {
   "name": "loopautogo",
-  "version": "0.1.0",
-  "description": "loopautogo: turn conversations into durable multi-agent CLI workflows on DeepSeek Harness, with parallel branches, human approval gates and collected artifacts.",
+  "version": "0.2.0",
+  "description": "loopautogo: launch multi-agent CLI workflows directly from a DeepSeek Harness conversation, using 10 built-in R&D templates or reusable custom templates, parallel branches, human approval gates and collected artifacts.",
   "keywords": [
     "deepseek-harness",
     "dsh",

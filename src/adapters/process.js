@@ -87,11 +87,10 @@ export function runProcess({ file, args = [], cwd, env, stdinText, signal, wrapp
         } catch {
           try { child.kill(); } catch {}
         }
-        // Last-resort liveness bound if taskkill itself could not run.
-        const emergency = setTimeout(() => {
-          if (!settled) { try { child.kill(); } catch {} }
-        }, 4000);
-        emergency.unref?.();
+        // Do not race taskkill with an early kill of cmd.exe. On a loaded
+        // machine taskkill can take several seconds to walk the tree; killing
+        // the root first would orphan the hanging grandchild and strand its
+        // inherited stdio pipes (so `close` would never arrive).
       } else {
         try { process.kill(-ownedPid, 'SIGTERM'); } catch {}
         graceTimer = setTimeout(() => {

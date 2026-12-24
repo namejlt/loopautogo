@@ -10,7 +10,9 @@ import {
 } from './settings.js';
 import {
   generatePlanFromBrief, validateWorkflow, buildNodePrompt, ancestorsOf, descendantsOf, conversationToText,
+  instantiateCustomTemplate, validateCustomTemplateWorkflow,
 } from './planner.js';
+import { builtinTemplateSummaries, BUILTIN_TEMPLATE_IDS } from './templates.js';
 import { AdapterRegistry, resolveProviderForNode, runAgentProvider } from './adapters/index.js';
 import { runProcess } from './adapters/process.js';
 import { LoopAutoGoError, abortError, timeoutError, asLoopAutoGoError } from './errors.js';
@@ -21,6 +23,8 @@ const MAX_OUTPUT = 32000;
 const MAX_ERROR = 8000;
 const MAX_EVENTS = 1500;
 const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024;
+const MAX_CUSTOM_TEMPLATES = 50;
+const CUSTOM_TEMPLATE_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
 /**
  * Durable orchestration service. The same instance backs UI RPC calls and
@@ -36,6 +40,7 @@ export class OrchestratorEngine {
     this.settings = cloneSettings(DEFAULT_SETTINGS);
     this.plans = new Map();
     this.runs = new Map();
+    this.customTemplates = new Map();
     this.controllers = new Map();
     this._ticking = new Set();
     this._tickAgain = new Set();
@@ -55,6 +60,13 @@ export class OrchestratorEngine {
       } catch {
         this.settings = cloneSettings(DEFAULT_SETTINGS);
       }
+    }
+    const templateFile = await this.store.readJson(this.store.templatesFile, null);
+    const storedTemplates = Array.isArray(templateFile?.templates) ? templateFile.templates : [];
+    for (const record of storedTemplates) {
+      if (!record || typeof record.id !== 'string' || !CUSTOM_TEMPLATE_ID.test(record.id) || BUILTIN_TEMPLATE_IDS.includes(record.id)) continue;
+      if (typeof record.title !== 'string' || !record.title.trim() || typeof record.workflow !== 'object') continue;
+      this.customTemplates.set(record.id, record);
     }
     for (const plan of await this.store.listJson(this.store.plansDir)) {
       if (plan && !plan.__corrupt && typeof plan.id === 'string') this.plans.set(plan.id, plan);
@@ -163,6 +175,91 @@ export class OrchestratorEngine {
   }
 
   // ---------------------------------------------------------------------
+  // Workflow templates (built-ins are code; custom templates are local data)
+
+  async listTemplates() {
+    await this.ready;
+    const custom = [...this.customTemplates.values()]
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .map(customTemplateSummary);
+    return [...builtinTemplateSummaries(), ...custom];
+  }
+
+  async getCustomTemplate(id) {
+    await this.ready;
+    const key = String(id ?? '').trim().toLowerCase();
+    if (BUILTIN_TEMPLATE_IDS.includes(key)) {
+      throw new LoopAutoGoError('内置模板由程序定义，不能作为自定义模板编辑；可复制其 JSON 后另存', { code: 'BUILTIN_TEMPLATE_READONLY', status: 409 });
+    }
+    const record = this.customTemplates.get(key);
+    if (!record) throw new LoopAutoGoError(`找不到自定义模板：${key}`, { code: 'TEMPLATE_NOT_FOUND', status: 404 });
+    return templateRecordView(record);
+  }
+
+  async saveCustomTemplate(payload = {}) {
+    await this.ready;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new LoopAutoGoError('模板请求必须是对象', { code: 'INVALID_TEMPLATE' });
+    }
+    const title = typeof payload.title === 'string' ? payload.title.trim() : '';
+    if (!title || title.length > 80) throw new LoopAutoGoError('模板名称必须为 1–80 个字符', { code: 'INVALID_TEMPLATE' });
+    if (payload.description !== undefined && typeof payload.description !== 'string') {
+      throw new LoopAutoGoError('模板描述必须是字符串', { code: 'INVALID_TEMPLATE' });
+    }
+    const description = typeof payload.description === 'string' ? payload.description.trim().slice(0, 500) : '';
+    let id = payload.id === undefined || payload.id === null || String(payload.id).trim() === '' ? '' : String(payload.id).trim().toLowerCase();
+    if (id) {
+      if (BUILTIN_TEMPLATE_IDS.includes(id)) {
+        throw new LoopAutoGoError('不能覆盖内置模板；请使用新的自定义模板 ID', { code: 'BUILTIN_TEMPLATE_READONLY', status: 409 });
+      }
+      if (!CUSTOM_TEMPLATE_ID.test(id)) {
+        throw new LoopAutoGoError('模板 ID 只能使用 a-z、0-9、- 或 _，以字母/数字开头，最多 40 字符', { code: 'INVALID_TEMPLATE_ID' });
+      }
+    }
+    const existing = id ? this.customTemplates.get(id) : null;
+    if (!existing && this.customTemplates.size >= MAX_CUSTOM_TEMPLATES) {
+      throw new LoopAutoGoError(`自定义模板数量已达上限（${MAX_CUSTOM_TEMPLATES}）`, { code: 'TEMPLATE_LIMIT', status: 409 });
+    }
+    if (!id) {
+      do {
+        id = this.idFactory('tpl').toLowerCase();
+      } while (this.customTemplates.has(id) || BUILTIN_TEMPLATE_IDS.includes(id));
+      if (!CUSTOM_TEMPLATE_ID.test(id)) {
+        id = `tpl-${crypto.randomBytes(6).toString('hex')}`;
+      }
+    }
+    const validated = validateCustomTemplateWorkflow(payload.workflow, this.settings);
+    const at = this.now();
+    const record = {
+      id, title, description, workflow: validated.workflow,
+      createdAt: existing?.createdAt ?? at, updatedAt: at,
+    };
+    this.customTemplates.set(id, record);
+    await this._persistTemplates();
+    return templateRecordView(record);
+  }
+
+  async deleteCustomTemplate(id) {
+    await this.ready;
+    const key = String(id ?? '').trim().toLowerCase();
+    if (BUILTIN_TEMPLATE_IDS.includes(key)) {
+      throw new LoopAutoGoError('内置模板不能删除', { code: 'BUILTIN_TEMPLATE_READONLY', status: 409 });
+    }
+    const record = this.customTemplates.get(key);
+    if (!record) throw new LoopAutoGoError(`找不到自定义模板：${key}`, { code: 'TEMPLATE_NOT_FOUND', status: 404 });
+    this.customTemplates.delete(key);
+    await this._persistTemplates();
+    return { id: key };
+  }
+
+  _persistTemplates() {
+    return this.store.writeJson(this.store.templatesFile, {
+      version: 1,
+      templates: [...this.customTemplates.values()],
+    });
+  }
+
+  // ---------------------------------------------------------------------
   // Plans
 
   async generatePlan(input = {}) {
@@ -172,13 +269,26 @@ export class OrchestratorEngine {
       ...(input.source && typeof input.source === 'object' ? input.source : {}),
       kind: input.source?.kind ?? (conversation ? 'conversation' : 'brief'),
     };
-    const workflow = generatePlanFromBrief({
-      ...input,
-      goal: input.goal ?? '',
-      conversation,
-      source,
-      workspace: typeof input.workspace === 'string' && input.workspace.trim() ? input.workspace.trim() : defaultWorkspace(this.settings),
-    }, this.settings);
+    const requested = typeof input.template === 'string' && input.template.trim()
+      ? input.template.trim().toLowerCase() : 'standard';
+    const workspace = typeof input.workspace === 'string' && input.workspace.trim() ? input.workspace.trim() : defaultWorkspace(this.settings);
+    const custom = this.customTemplates.get(requested);
+    let workflow;
+    if (custom) {
+      workflow = instantiateCustomTemplate(custom, {
+        ...input, goal: input.goal ?? '', conversation, source, workspace,
+      }, this.settings);
+      workflow.templateName = custom.title;
+    } else {
+      workflow = generatePlanFromBrief({
+        ...input,
+        template: requested,
+        goal: input.goal ?? '',
+        conversation,
+        source,
+        workspace,
+      }, this.settings);
+    }
     assertExistingDir(workflow.workspace, '工作目录');
     return this._createPlan(workflow);
   }
@@ -223,6 +333,7 @@ export class OrchestratorEngine {
     return [...this.plans.values()]
       .map((plan) => ({
         id: plan.id, title: plan.title, goal: plan.goal, template: plan.template,
+        ...(plan.templateName ? { templateName: plan.templateName } : {}),
         workspace: plan.workspace, createdAt: plan.createdAt, updatedAt: plan.updatedAt,
         nodeCount: plan.nodes?.length ?? 0,
         source: plan.source ?? { kind: 'manual' },
@@ -250,6 +361,7 @@ export class OrchestratorEngine {
     if (!plan) throw new LoopAutoGoError(`找不到计划：${planId}`, { code: 'PLAN_NOT_FOUND', status: 404 });
     const workflow = structuredClone({
       title: plan.title, goal: plan.goal, template: plan.template, workspace: plan.workspace,
+      ...(plan.templateName ? { templateName: plan.templateName } : {}),
       source: plan.source ?? { kind: 'manual' }, conversationContext: plan.conversationContext ?? '',
       policy: plan.policy, nodes: plan.nodes, edges: plan.edges,
     });
@@ -261,6 +373,7 @@ export class OrchestratorEngine {
       title: workflow.title,
       goal: workflow.goal,
       template: workflow.template,
+      ...(workflow.templateName ? { templateName: workflow.templateName } : {}),
       workspace: workflow.workspace,
       source: workflow.source,
       conversationContext: workflow.conversationContext,
@@ -306,7 +419,7 @@ export class OrchestratorEngine {
   async getState(runId) {
     await this.ready;
     const providers = await this.detectProviders(false);
-    const [plans, runs] = await Promise.all([this.listPlans(), this.listRuns()]);
+    const [plans, runs, templates] = await Promise.all([this.listPlans(), this.listRuns(), this.listTemplates()]);
     let run = null;
     if (runId) {
       const found = this.runs.get(runId);
@@ -317,6 +430,7 @@ export class OrchestratorEngine {
       settings: publicSettings(this.settings),
       providers,
       plans,
+      templates,
       runs,
       run,
       suggestedWorkspace: defaultWorkspace(this.settings),
@@ -383,7 +497,10 @@ export class OrchestratorEngine {
     const entries = this._controllerEntries(run.id);
     for (const entry of entries) entry.controller.abort(abortError('用户取消了运行'));
     if (entries.length) {
-      const settled = await this._awaitControllerEntries(entries, 7000);
+      // Keep ownership until the tree is confirmed closed. taskkill can take
+      // noticeably longer under CPU pressure; an early return would let a
+      // retry/delete race the previous process and artifact directory.
+      const settled = await this._awaitControllerEntries(entries, 10000);
       if (!settled) {
         this._pushEvent(run, 'log', '取消信号已发出，但仍有子进程尚未确认退出；请等待其结束后再重试或删除');
         await this._persistRun(run);
@@ -747,6 +864,9 @@ export class OrchestratorEngine {
     const clean = sanitizeComment(comment);
     const def = run.workflow.nodes.find((node) => node.id === nodeId && node.type === 'human_gate');
     if (!def) throw new LoopAutoGoError('指定节点不是人工审核关口', { code: 'NOT_A_GATE' });
+    if (def.requireComment === true && !clean) {
+      throw new LoopAutoGoError('该人工关口通过时必须填写审核意见/审批依据', { code: 'APPROVAL_COMMENT_REQUIRED' });
+    }
     if (TERMINAL.has(run.status)) {
       throw new LoopAutoGoError('运行已经结束，不能再审批该关口', { code: 'RUN_ENDED', status: 409 });
     }
@@ -1119,6 +1239,32 @@ export class OrchestratorEngine {
 // -----------------------------------------------------------------------
 // Pure helpers (exported for focused tests)
 
+function customTemplateSummary(record) {
+  const nodes = Array.isArray(record.workflow?.nodes) ? record.workflow.nodes : [];
+  const description = record.description || '自定义研发流程';
+  return {
+    id: record.id,
+    builtin: false,
+    name: { zh: record.title, en: record.title },
+    description: { zh: description, en: description },
+    bestFor: { zh: description, en: description },
+    tags: ['custom'],
+    nodeCount: nodes.length,
+    gateCount: nodes.filter((node) => node?.type === 'human_gate').length,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+function templateRecordView(record) {
+  const summary = customTemplateSummary(record);
+  return {
+    ...structuredClone(record),
+    nodeCount: summary.nodeCount,
+    gateCount: summary.gateCount,
+  };
+}
+
 export function runSummary(run) {
   const nodes = Object.values(run.nodes ?? {});
   const done = nodes.filter((node) => ['succeeded', 'failed', 'cancelled'].includes(node.status)).length;
@@ -1126,13 +1272,18 @@ export function runSummary(run) {
   for (const def of run.workflow?.nodes ?? []) {
     const node = run.nodes[def.id];
     if (def.type === 'human_gate' && node?.status === 'waiting_approval' && node.gate?.status === 'pending') {
-      pendingGates.push({ nodeId: def.id, title: def.title, instructions: def.instructions });
+      pendingGates.push({
+        nodeId: def.id, title: def.title, instructions: def.instructions,
+        checklist: Array.isArray(def.checklist) ? def.checklist : [],
+        requireComment: def.requireComment === true,
+        rejectTo: def.rejectTo ?? null,
+      });
     }
   }
   const providers = [...new Set(nodes.map((node) => node.provider).filter(Boolean))];
   return {
     id: run.id, planId: run.planId, title: run.title, goal: run.goal, status: run.status,
-    template: run.template, workspace: run.workspace,
+    template: run.template, ...(run.templateName ? { templateName: run.templateName } : {}), workspace: run.workspace,
     createdAt: run.createdAt, updatedAt: run.updatedAt, startedAt: run.startedAt, endedAt: run.endedAt,
     progress: { done, total: nodes.length },
     pendingGates, providers,

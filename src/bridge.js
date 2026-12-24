@@ -53,13 +53,27 @@ async function dispatch(engine, body) {
       return engine.getRun(requireString(body.runId, 'runId'));
     case 'getPlan':
       return engine.getPlan(requireString(body.planId, 'planId'));
+    case 'getTemplate':
+      return engine.getCustomTemplate(requireString(body.templateId, 'templateId'));
+    case 'saveTemplate':
+      if (!body.workflow || typeof body.workflow !== 'object' || Array.isArray(body.workflow)) {
+        throw new LoopAutoGoError('workflow 必须是对象', { code: 'BAD_REQUEST' });
+      }
+      return engine.saveCustomTemplate({
+        ...(body.templateId ? { id: optionalString(body.templateId, 'templateId', 40) } : {}),
+        title: optionalString(body.title, 'title', 80) ?? '',
+        description: optionalString(body.description, 'description', 500) ?? '',
+        workflow: body.workflow,
+      });
+    case 'deleteTemplate':
+      return engine.deleteCustomTemplate(requireString(body.templateId, 'templateId'));
     case 'generatePlan':
       return engine.generatePlan({
         goal: optionalString(body.goal, 'goal', 12000),
         conversation: optionalString(body.conversation, 'conversation', 30000),
         title: optionalString(body.title, 'title', 120),
         workspace: optionalString(body.workspace, 'workspace', 1000),
-        template: optionalString(body.template, 'template', 20),
+        template: optionalString(body.template, 'template', 40),
         provider: optionalString(body.provider, 'provider', 40),
         includeApproval: body.includeApproval !== false,
         maxParallel: body.maxParallel,

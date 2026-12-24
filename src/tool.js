@@ -3,8 +3,12 @@ import {
   extractConversation, conversationToText,
 } from './planner.js';
 import { LoopAutoGoError } from './errors.js';
+import { BUILTIN_TEMPLATE_IDS } from './templates.js';
 
-const ACTIONS = ['plan_from_conversation', 'plan_from_workflow', 'start', 'status', 'list', 'control', 'artifacts', 'read_artifact'];
+const ACTIONS = [
+  'plan_from_conversation', 'plan_from_workflow', 'templates', 'save_template', 'delete_template',
+  'start', 'status', 'list', 'control', 'artifacts', 'read_artifact',
+];
 
 /**
  * The model-facing tool. Deliberately has no approve/reject action: human gate
@@ -15,7 +19,8 @@ export function createLoopAutoGoTool({ engine, ctx }) {
     name: 'loopautogo',
     description: [
       'Turn the current conversation or a supplied brief into a durable multi-agent workflow and run it.',
-      'Use action "plan_from_conversation" to read the real user turns from this DSH session, generate a loopautogo DAG (design → implement → parallel test/review → summary → human gate), and start it when requested.',
+      'Use action "plan_from_conversation" to read the real user turns from this DSH session, choose a built-in or saved custom template, generate its DAG, and start it when requested.',
+      `Built-in templates: ${BUILTIN_TEMPLATE_IDS.join(', ')}. Use "templates" to inspect them and any saved custom templates; "save_template" validates and saves a reusable workflow skeleton with {{goal}}, {{title}}, {{conversation}} placeholders.`,
       'Use "status"/"artifacts"/"read_artifact" to inspect progress and retrieve deliverables. "control" can pause, resume, cancel or retry.',
       'Human approval gates NEVER auto-approve here. At a gate, tell the user to review in the loopautogo panel (left sidebar). The agent cannot approve or reject gates.',
     ].join(' '),
@@ -27,11 +32,14 @@ export function createLoopAutoGoTool({ engine, ctx }) {
         goal: { type: 'string', description: 'Optional explicit goal. For plan_from_conversation, omit to derive it from this conversation.' },
         conversation: { type: 'string', description: 'Optional supplied conversation text. If omitted, plan_from_conversation reads this DSH session user turns.' },
         workspace: { type: 'string', description: 'Absolute project working directory. Defaults to this session working directory.' },
-        template: { type: 'string', enum: ['standard', 'quick'], description: 'standard: design, implement, parallel test+review, summary, gate. quick: implement, summary, gate.' },
+        template: { type: 'string', description: `Built-in template id (${BUILTIN_TEMPLATE_IDS.join(', ')}) or a saved custom template id. Defaults to standard.` },
         provider: { type: 'string', description: 'Executor id: auto, mock, claude-code, codex, opencode, dsh. Defaults to settings.' },
         includeApproval: { type: 'boolean', description: 'Include a human approval gate. Defaults to true.' },
         start: { type: 'boolean', description: 'For plan actions: start immediately. Defaults to settings.autoStartPlans.' },
-        workflow: { type: 'object', additionalProperties: true, description: 'For plan_from_workflow: a validated custom DAG {title, goal, workspace, nodes, edges, policy}.' },
+        workflow: { type: 'object', additionalProperties: true, description: 'For plan_from_workflow: a validated DAG {nodes, edges, policy, ...}; for save_template: a reusable skeleton whose strings may contain {{goal}}, {{title}}, {{conversation}}.' },
+        templateId: { type: 'string', description: 'For save_template: optional existing custom template id to update (omit to create). For delete_template: required custom template id.' },
+        title: { type: 'string', description: 'For save_template: display name (1-80 chars).' },
+        description: { type: 'string', description: 'For save_template: short explanation of when to use the template.' },
         planId: { type: 'string', description: 'Plan id for start.' },
         runId: { type: 'string', description: 'Run id for status, control, artifacts or read_artifact.' },
         op: { type: 'string', enum: ['pause', 'resume', 'cancel', 'retry'], description: 'Control operation. retry is for failed/cancelled runs.' },
@@ -47,7 +55,7 @@ export function createLoopAutoGoTool({ engine, ctx }) {
       },
     },
     isConcurrencySafe(args) {
-      return ['status', 'list', 'artifacts', 'read_artifact'].includes(args?.action);
+      return ['status', 'list', 'artifacts', 'read_artifact', 'templates'].includes(args?.action);
     },
     async execute(args, exec) {
       await engine.ready;
@@ -56,6 +64,27 @@ export function createLoopAutoGoTool({ engine, ctx }) {
       try {
         if (action === 'plan_from_conversation') return await planFromConversation(args, exec, engine, ctx);
         if (action === 'plan_from_workflow') return await planFromWorkflow(args, exec, engine, ctx);
+        if (action === 'templates') {
+          return cleanJson({ templates: await engine.listTemplates() });
+        }
+        if (action === 'save_template') {
+          if (!args.workflow || typeof args.workflow !== 'object' || Array.isArray(args.workflow)) {
+            throw new LoopAutoGoError('save_template 需要 workflow 对象', { code: 'BAD_REQUEST' });
+          }
+          const saved = await engine.saveCustomTemplate({
+            ...(typeof args.templateId === 'string' && args.templateId.trim() ? { id: args.templateId } : {}),
+            title: typeof args.title === 'string' ? args.title : '',
+            description: typeof args.description === 'string' ? args.description : '',
+            workflow: args.workflow,
+          });
+          return cleanJson({
+            template: { id: saved.id, title: saved.title, description: saved.description, nodeCount: saved.nodeCount, gateCount: saved.gateCount },
+            next: `已保存自定义模板 ${saved.id}。使用 loopautogo action=plan_from_conversation template=${saved.id} 生成计划。`,
+          });
+        }
+        if (action === 'delete_template') {
+          return cleanJson({ deleted: await engine.deleteCustomTemplate(requireString(args.templateId, 'templateId')) });
+        }
         if (action === 'start') {
           const run = await engine.startRun(requireString(args.planId, 'planId'));
           return { run: compactRun(run) };
@@ -181,6 +210,7 @@ async function resolveWorkspace(explicit, exec, ctx, engine) {
 function compactPlan(plan) {
   return {
     id: plan.id, title: plan.title, goal: plan.goal, template: plan.template,
+    ...(plan.templateName ? { templateName: plan.templateName } : {}),
     workspace: plan.workspace, policy: plan.policy,
     nodes: plan.nodes.map((node) => ({
       id: node.id, title: node.title, type: node.type, role: node.role,
@@ -211,7 +241,7 @@ export function compactRun(run, detailed = false) {
   }
   return cleanJson({
     id: run.id, planId: run.planId, title: run.title, goal: run.goal, status: run.status,
-    template: run.template, workspace: run.workspace,
+    template: run.template, ...(run.templateName ? { templateName: run.templateName } : {}), workspace: run.workspace,
     createdAt: run.createdAt, updatedAt: run.updatedAt, startedAt: run.startedAt, endedAt: run.endedAt,
     progress: {
       done: Object.values(run.nodes).filter((node) => ['succeeded', 'failed', 'cancelled'].includes(node.status)).length,
@@ -222,7 +252,11 @@ export function compactRun(run, detailed = false) {
       .filter(([, node]) => node.status === 'waiting_approval' && node.gate?.status === 'pending')
       .map(([id]) => {
         const def = run.workflow.nodes.find((item) => item.id === id);
-        return { nodeId: id, title: def?.title ?? id, instructions: def?.instructions ?? '', rejectTo: def?.rejectTo };
+        return {
+          nodeId: id, title: def?.title ?? id, instructions: def?.instructions ?? '', rejectTo: def?.rejectTo,
+          checklist: Array.isArray(def?.checklist) ? def.checklist : [],
+          requireComment: def?.requireComment === true,
+        };
       }),
     artifacts: artifactList(null, run),
     eventsTail: (run.events ?? []).slice(-10).map((event) => ({ seq: event.seq, type: event.type, nodeId: event.nodeId, message: event.message })),
@@ -243,10 +277,15 @@ function artifactList(engine, run) {
 
 async function listView(engine, limitInput) {
   const limit = Number.isInteger(limitInput) ? Math.max(1, Math.min(50, limitInput)) : 20;
-  const [runs, plans, providers] = await Promise.all([engine.listRuns(), engine.listPlans(), engine.detectProviders(false)]);
+  const [runs, plans, providers, templates] = await Promise.all([
+    engine.listRuns(), engine.listPlans(), engine.detectProviders(false), engine.listTemplates(),
+  ]);
   return cleanJson({
     runs: runs.slice(0, limit),
     plans: plans.slice(0, limit),
+    templates: templates.map((item) => ({
+      id: item.id, builtin: item.builtin, name: item.name?.zh ?? item.name?.en ?? item.id, nodeCount: item.nodeCount, gateCount: item.gateCount,
+    })),
     providers: providers.map((item) => ({ id: item.id, available: item.available, enabled: item.enabled, installed: item.installed, version: item.version, reason: item.reason })),
   });
 }

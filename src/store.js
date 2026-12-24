@@ -13,6 +13,7 @@ export class JsonStore {
     this.runsDir = path.join(this.root, 'runs');
     this.artifactsDir = path.join(this.root, 'artifacts');
     this.settingsFile = path.join(this.root, 'settings.json');
+    this.templatesFile = path.join(this.root, 'templates.json');
     this.chain = Promise.resolve();
     this.lastError = null;
   }

@@ -35,6 +35,42 @@ window.__ModuleLoader__.load({
     function copy() {
       return COPY[detectLang()];
     }
+    let pendingLaunchDraft = null;
+    const launchListeners = new Set();
+    function queueLaunchDraft(draft) {
+      pendingLaunchDraft = draft;
+      launchListeners.forEach((listener) => { try { listener(); } catch (_) {} });
+    }
+    function blockText(blocks, kinds) {
+      if (!Array.isArray(blocks)) return '';
+      return blocks.filter((block) => block && (kinds.includes(block.type) || kinds.includes(block.kind)) && typeof block.text === 'string')
+        .map((block) => block.text).join('\n').trim();
+    }
+    function conversationFromChat(chat, sessionId) {
+      const nodes = (chat && chat.legacy && chat.legacy.nodes) || [];
+      const turns = [];
+      let latestUser = '';
+      for (const node of nodes) {
+        if (!node) continue;
+        if (node.kind === 'user' || node.kind === 'steering') {
+          const text = blockText(node.content, ['text']);
+          if (text) { turns.push({ role: 'user', text }); latestUser = text; }
+        } else if (node.kind === 'assistant') {
+          const text = blockText(node.blocks, ['text']);
+          if (text) turns.push({ role: 'assistant', text });
+        }
+      }
+      let out = '';
+      const kept = [];
+      for (let i = turns.length - 1; i >= 0; i -= 1) {
+        const prefix = (turns[i].role === 'user' ? '用户：' : '助手：');
+        const chunk = prefix + turns[i].text;
+        if (out.length + chunk.length + 2 > 29000 && kept.length > 0) break;
+        kept.unshift(chunk);
+        out = chunk + (out ? '\n\n' + out : '');
+      }
+      return { conversation: out.slice(-29000), goal: latestUser.slice(0, 240), title: firstGoalLine(latestUser, 60), sessionId: sessionId || undefined };
+    }
     function fmt(template, vars) {
       return String(template).replace(/\{(\w+)\}/g, function (_, key) {
         return vars && vars[key] !== undefined ? String(vars[key]) : '';
@@ -111,6 +147,7 @@ window.__ModuleLoader__.load({
           progress: '节点进度', progressAria: '节点进度 {done} / {total}',
           gateSummary: '{n} 个人工关口等待你的决定',
           gatePausedHint: '运行当前处于暂停状态。审核决定会被记录，但需点击“继续”才会调度后续节点。',
+          chatLaunch: '生成编排', chatLaunchAria: '用当前对话创建 loopautogo 编排并打开已预填的创建弹窗',
           pause: '暂停', resume: '继续', cancelRun: '取消运行', retryRun: '重试', deleteRun: '删除运行',
           confirmDeleteTitle: '删除这个运行？',
           confirmDeleteDesc: '将永久删除运行 {id} 及其全部产物，无法恢复。',
@@ -130,6 +167,10 @@ window.__ModuleLoader__.load({
           commentPlaceholder: '通过可选填；退回请写明需要修改的具体内容…',
           commentRequired: '退回返工必须填写具体的修改意见。',
           targetRequired: '请选择要退回的上游节点。',
+          checklistTitle: '人工审核检查清单',
+          checklistHint: '请逐项核查后决定；清单只作审核提示，不会自动判定通过。',
+          approvalCommentRequired: '该人工关口要求通过时也必须填写审批依据或同意理由。',
+          commentLabelRequired: '审核意见 / 审批依据（通过和退回均必填）',
           noCandidates: '没有可退回的非人工上游节点，请改为通过或取消运行。',
           upstreamLabel: '上游与产物提示', upstreamNone: '没有上游节点', upstreamCount: '{title} · {n} 个产物',
       defaultRejectHint: '默认退回：{title}', defaultBadge: '默认', round: '第 {n} 次审核',
@@ -313,6 +354,7 @@ window.__ModuleLoader__.load({
           metaTemplate: 'Template', metaStarted: 'Started', metaDuration: 'Duration', metaUpdated: 'Updated',
           progress: 'Node progress', progressAria: 'Node progress {done} / {total}',
           gateSummary: '{n} human gate needs your decision', gatePausedHint: 'This run is paused. Your review is recorded, but click Resume to schedule what follows.',
+          chatLaunch: 'Orchestrate', chatLaunchAria: 'Create a loopautogo orchestration from this conversation and open the prefilled dialog',
           pause: 'Pause', resume: 'Resume', cancelRun: 'Cancel run', retryRun: 'Retry', deleteRun: 'Delete run',
           confirmDeleteTitle: 'Delete this run?', confirmDeleteDesc: 'Run {id} and all of its artifacts will be permanently deleted.',
           confirmDeleteOk: 'Delete permanently', runningElapsed: 'in progress', totalNodes: '{n} nodes',
@@ -329,6 +371,10 @@ window.__ModuleLoader__.load({
           commentPlaceholder: 'Optional for approval; describe exactly what must change when sending back…',
           commentRequired: 'A specific comment is required when sending work back.',
           targetRequired: 'Choose an upstream node to send work back to.',
+          checklistTitle: 'Review checklist',
+          checklistHint: 'Check each item before deciding; the checklist is a prompt, not an automatic quality verdict.',
+          approvalCommentRequired: 'This gate requires an approval rationale or comment even when approving.',
+          commentLabelRequired: 'Review comment / approval rationale (required for approve and rework)',
           noCandidates: 'No non-human upstream node is available. Approve, or cancel the run.',
           upstreamLabel: 'Upstream and artifact hints', upstreamNone: 'No upstream nodes',
       upstreamCount: '{title} · {n} artifacts', defaultRejectHint: 'Default target: {title}', defaultBadge: 'default', round: 'Review attempt {n}',
@@ -965,6 +1011,11 @@ window.__ModuleLoader__.load({
         if (busy) return;
         setError('');
         setFieldError('');
+        if (def.requireComment === true && !comment.trim()) {
+          setFieldError(t.approval.approvalCommentRequired);
+          if (textareaRef.current) textareaRef.current.focus();
+          return;
+        }
         setBusy('approve');
         try {
           await props.onApprove(run.id, def.id, comment.trim());
@@ -1010,6 +1061,12 @@ window.__ModuleLoader__.load({
           h('span', { className: 'lf-pill lf-pill-warn' }, h('span', { className: 'lf-dot lf-dot-running', 'aria-hidden': 'true' }), statusLabel('waiting_approval', t))),
         h('div', { className: 'lf-approval-note', role: 'note' }, h(Icon, { name: 'shield', size: 16 }), h('span', null, t.approval.note)),
         def.instructions ? h('p', { className: 'lf-approval-instructions' }, def.instructions) : null,
+        Array.isArray(def.checklist) && def.checklist.length
+          ? h('div', { className: 'lf-upstream lf-gate-checklist' },
+            h('div', { className: 'lf-upstream-label' }, t.approval.checklistTitle),
+            h('ul', { className: 'lf-gate-checklist-list' }, def.checklist.map((item, index) => h('li', { key: index }, item))),
+            h('p', { className: 'lf-hint' }, t.approval.checklistHint))
+          : null,
         run.status === 'paused' ? h('div', { className: 'lf-banner lf-banner-warn', role: 'status' }, h(Icon, { name: 'pause', size: 15 }), h('span', { className: 'lf-grow' }, t.approval.pauseHint)) : null,
         h('div', { className: 'lf-upstream' },
           h('div', { className: 'lf-upstream-label' }, t.approval.upstreamLabel),
@@ -1022,7 +1079,7 @@ window.__ModuleLoader__.load({
             }))
             : h('span', { className: 'lf-hint' }, t.approval.upstreamNone)),
         h('div', { className: 'lf-field' },
-          h('label', { className: 'lf-label', htmlFor: 'lf-gate-comment-' + def.id }, t.approval.commentLabel),
+          h('label', { className: 'lf-label', htmlFor: 'lf-gate-comment-' + def.id }, def.requireComment === true ? t.approval.commentLabelRequired : t.approval.commentLabel),
           h('textarea', {
             id: 'lf-gate-comment-' + def.id, ref: textareaRef, className: 'lf-textarea lf-gate-comment',
             value: comment, onChange: (event) => { setComment(event.target.value); if (fieldError) setFieldError(''); },
@@ -1883,11 +1940,13 @@ window.__ModuleLoader__.load({
 
     function CreateRunDialog(props) {
       const t = copy();
+      const lang = detectLang();
+      const seed = props.initialDraft || {};
       const settings = props.settings || {};
-      const [text, setText] = useState('');
-      const [title, setTitle] = useState('');
-      const [workspace, setWorkspace] = useState(props.data.suggestedWorkspace || settings.defaultWorkspace || '');
-      const [template, setTemplate] = useState('standard');
+      const [text, setText] = useState(seed.conversation || '');
+      const [title, setTitle] = useState(seed.title || '');
+      const [workspace, setWorkspace] = useState(seed.workspace || props.data.suggestedWorkspace || settings.defaultWorkspace || '');
+      const [template, setTemplate] = useState(seed.template || 'standard');
       const [provider, setProvider] = useState(settings.defaultProvider || 'auto');
       const [includeApproval, setIncludeApproval] = useState(true);
       const [startNow, setStartNow] = useState(settings.autoStartPlans !== false);
@@ -1906,7 +1965,11 @@ window.__ModuleLoader__.load({
       const realAvailable = (props.data.providers || []).some((item) => item.id !== 'mock' && item.available);
       const locked = busy || Boolean(createdPlanId);
       const trimmedText = text.trim();
-      const goal = firstGoalLine(trimmedText, 240);
+      const goal = seed.goal && trimmedText === String(seed.conversation || '').trim() ? seed.goal : firstGoalLine(trimmedText, 240);
+      const templateList = Array.isArray(props.data.templates) && props.data.templates.length
+        ? props.data.templates
+        : [{ id: 'standard', builtin: true, name: { zh: t.create.templateStandard, en: t.create.templateStandard }, description: { zh: t.create.templateStandardDesc, en: t.create.templateStandardDesc } }, { id: 'quick', builtin: true, name: { zh: t.create.templateQuick, en: t.create.templateQuick }, description: { zh: t.create.templateQuickDesc, en: t.create.templateQuickDesc } }];
+      const selectedTemplate = templateList.find((item) => item.id === template) || null;
       const selectedHealth = healthById.get(provider);
       let providerWarning = '';
       if (provider === 'auto' && !realAvailable) providerWarning = t.create.providerNoReal;
@@ -1958,7 +2021,8 @@ window.__ModuleLoader__.load({
         try {
           const payload = {
             goal: goal, conversation: trimmedText, title: title.trim() || undefined, workspace: ws, template: template,
-            provider: provider, includeApproval: includeApproval, source: { kind: 'conversation' },
+            provider: provider, includeApproval: includeApproval,
+            source: Object.assign({ kind: 'conversation' }, seed.sessionId ? { sessionId: seed.sessionId } : {}),
           };
           await props.onCreate(payload, startNow);
           props.onClose();
@@ -2040,10 +2104,13 @@ window.__ModuleLoader__.load({
               workspaceInvalid ? h('p', { className: 'lf-field-error', id: 'lf-create-workspace-error', role: 'alert' }, fieldErrors.workspace) : null)),
           h('fieldset', { className: 'lf-field lf-fieldset' },
             h('legend', { className: 'lf-label' }, t.create.template),
-            h('div', { className: 'lf-radio-group' },
-              [['standard', t.create.templateStandard, t.create.templateStandardDesc], ['quick', t.create.templateQuick, t.create.templateQuickDesc]].map((item) => h('label', { className: 'lf-radio-card', key: item[0] },
-                h('input', { type: 'radio', name: 'lf-create-template', value: item[0], checked: template === item[0], onChange: () => setTemplate(item[0]), disabled: locked }),
-                h('span', null, h('span', { className: 'lf-radio-title' }, item[1]), h('span', { className: 'lf-radio-desc' }, item[2])))))),
+            h('select', { id: 'lf-create-template', className: 'lf-select', value: template, disabled: locked, onChange: (event) => setTemplate(event.target.value) },
+              templateList.map((item) => {
+                const label = (item.name && (item.name[lang] || item.name.zh || item.name.en)) || item.id;
+                return h('option', { key: item.id, value: item.id }, label + (item.builtin ? '' : ' · ' + t.templates.custom) + ' (' + item.nodeCount + ')');
+              })),
+            selectedTemplate ? h('span', { className: 'lf-hint' }, (selectedTemplate.description && (selectedTemplate.description[lang] || selectedTemplate.description.zh || selectedTemplate.description.en)) || '') : null,
+            selectedTemplate && selectedTemplate.builtin === false ? h('span', { className: 'lf-hint' }, 'ID: ' + selectedTemplate.id + ' · ' + selectedTemplate.nodeCount + ' nodes · ' + selectedTemplate.gateCount + ' gates') : null),
           h('div', { className: 'lf-field' },
             h('label', { className: 'lf-label', htmlFor: 'lf-create-provider' }, t.create.provider),
             h('select', { id: 'lf-create-provider', className: 'lf-select', value: provider, onChange: (event) => changeProvider(event.target.value), disabled: locked, 'aria-describedby': 'lf-create-provider-hint' }, providerOptions),
@@ -2350,6 +2417,111 @@ window.__ModuleLoader__.load({
         savebar);
     }
 
+    function TemplateManager(props) {
+      const zh = detectLang() === 'zh';
+      const l = zh ? {
+        title: '研发流程模板库', hint: '内置模板可直接在新建编排中选择；自定义模板可复用，支持 {{goal}}、{{title}}、{{conversation}} 占位符。',
+        newBtn: '新建自定义模板', edit: '编辑', del: '删除', confirm: '确认删除？', save: '保存模板', saving: '保存中…',
+        id: '模板 ID（小写字母/数字/短横线）', name: '模板名称', desc: '适用场景说明', json: '工作流 JSON（nodes/edges/workflow 骨架）',
+        empty: '尚无自定义模板', builtin: '内置', custom: '自定义', cancel: '取消', saved: '模板已保存。', deleted: '模板已删除。',
+        invalidJson: '工作流不是合法 JSON：',
+      } : {
+        title: 'R&D workflow templates', hint: 'Choose built-ins when creating a run. Saved custom templates are reusable and support {{goal}}, {{title}} and {{conversation}} placeholders.',
+        newBtn: 'New custom template', edit: 'Edit', del: 'Delete', confirm: 'Confirm delete?', save: 'Save template', saving: 'Saving…',
+        id: 'Template ID (lowercase letters, digits, dashes)', name: 'Template name', desc: 'When to use it', json: 'Workflow JSON (nodes/edges/workflow skeleton)',
+        empty: 'No custom templates yet', builtin: 'Built-in', custom: 'Custom', cancel: 'Cancel', saved: 'Template saved.', deleted: 'Template deleted.',
+        invalidJson: 'Workflow is not valid JSON: ',
+      };
+      const templates = props.data.templates || [];
+      const builtin = templates.filter((item) => item.builtin);
+      const custom = templates.filter((item) => !item.builtin);
+      const [editing, setEditing] = useState(null);
+      const [busy, setBusy] = useState('');
+      const [message, setMessage] = useState('');
+      const [error, setError] = useState('');
+      const [confirmId, setConfirmId] = useState(null);
+      function newTemplate() {
+        setError(''); setMessage('');
+        setEditing({ id: '', title: '', description: '', json: JSON.stringify({
+          title: '{{title}}', goal: '{{goal}}', conversationContext: '{{conversation}}',
+          nodes: [
+            { id: 'builder', title: '实现', type: 'agent', role: 'builder', provider: 'auto', dependsOn: [], instructions: '完成目标：{{goal}}。结合对话上下文：{{conversation}}。', artifacts: [{ id: 'report', name: '实现报告', path: 'implementation.md', mediaType: 'text/markdown', required: false }] },
+            { id: 'approval', title: '人工验收', type: 'human_gate', role: 'human', dependsOn: ['builder'], rejectTo: 'builder', instructions: '检查交付结果。', checklist: ['目标已覆盖', '实际验证与声明一致'], requireComment: false },
+          ], edges: [],
+        }, null, 2) });
+      }
+      async function editTemplate(item) {
+        setError(''); setMessage(''); setBusy(item.id);
+        try {
+          const full = await rpc('getTemplate', { templateId: item.id });
+          setEditing({ id: full.id, title: full.title || '', description: full.description || '', json: JSON.stringify(full.workflow, null, 2) });
+        } catch (err) { setError(err && err.message ? err.message : String(err)); }
+        finally { setBusy(''); }
+      }
+      async function save() {
+        if (!editing || busy) return;
+        setError(''); setMessage('');
+        let workflow;
+        try { workflow = JSON.parse(editing.json); }
+        catch (err) { setError(l.invalidJson + (err.message || String(err))); return; }
+        setBusy('save');
+        try {
+          await rpc('saveTemplate', Object.assign({ title: editing.title, description: editing.description, workflow }, editing.id.trim() ? { templateId: editing.id.trim() } : {}));
+          setMessage(l.saved); setEditing(null);
+          await props.onRefresh();
+        } catch (err) { setError(err && err.message ? err.message : String(err)); }
+        finally { setBusy(''); }
+      }
+      async function remove(id) {
+        if (busy) return;
+        setBusy(id); setError(''); setMessage('');
+        try { await rpc('deleteTemplate', { templateId: id }); setConfirmId(null); setMessage(l.deleted); await props.onRefresh(); }
+        catch (err) { setError(err && err.message ? err.message : String(err)); }
+        finally { setBusy(''); }
+      }
+      function nameOf(item) { return (item.name && (item.name[detectLang()] || item.name.zh || item.name.en)) || item.id; }
+      return h('section', { className: 'lf-card lf-card-pad lf-templates', 'aria-labelledby': 'lf-templates-title' },
+        h('div', { className: 'lf-section-head' }, h('h2', { id: 'lf-templates-title' }, l.title), h(Button, { size: 'sm', variant: 'primary', icon: 'plus', onClick: newTemplate, disabled: Boolean(busy) }, l.newBtn)),
+        h('p', { className: 'lf-section-sub' }, l.hint),
+        h('div', { className: 'lf-template-chips' }, builtin.map((item) => h('span', { className: 'lf-upstream-chip', key: item.id, title: item.id }, nameOf(item) + ' · ' + item.nodeCount + ' · ' + item.gateCount + ' gate'))),
+        custom.length ? h('div', { className: 'lf-template-list' }, custom.map((item) => h('div', { className: 'lf-template-row', key: item.id },
+          h('div', { className: 'lf-template-main' }, h('strong', null, nameOf(item)), h('span', { className: 'lf-hint' }, 'ID: ' + item.id + ' · ' + item.nodeCount + ' nodes · ' + item.gateCount + ' gates')),
+          confirmId === item.id
+            ? h('div', { className: 'lf-saved-actions' }, h('span', { className: 'lf-saved-confirm' }, l.confirm),
+              h(Button, { size: 'sm', variant: 'danger-solid', busy: busy === item.id, disabled: Boolean(busy), onClick: () => remove(item.id) }, l.del),
+              h(Button, { size: 'sm', variant: 'ghost', disabled: Boolean(busy), onClick: () => setConfirmId(null) }, l.cancel))
+            : h('div', { className: 'lf-saved-actions' },
+              h(Button, { size: 'sm', variant: 'ghost', icon: 'sliders', busy: busy === item.id, disabled: Boolean(busy), onClick: () => editTemplate(item) }, l.edit),
+              h(Button, { size: 'sm', variant: 'ghost', icon: 'trash', disabled: Boolean(busy), onClick: () => { setMessage(''); setError(''); setConfirmId(item.id); } }, l.del))))) : h('p', { className: 'lf-hint' }, l.empty),
+        message ? h('div', { className: 'lf-banner lf-banner-info', role: 'status' }, h(Icon, { name: 'check', size: 15 }), h('span', { className: 'lf-grow' }, message)) : null,
+        error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' }, h(Icon, { name: 'alert', size: 15 }), h('span', { className: 'lf-grow' }, error)) : null,
+        editing ? h('div', { className: 'lf-template-editor' },
+          h('div', { className: 'lf-form-grid' },
+            h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.id), h('input', { className: 'lf-input lf-mono', type: 'text', value: editing.id, placeholder: 'team-review', disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { id: event.target.value })) })),
+            h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.name), h('input', { className: 'lf-input', type: 'text', value: editing.title, disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { title: event.target.value })) }))),
+          h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.desc), h('input', { className: 'lf-input', type: 'text', value: editing.description, disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { description: event.target.value })) })),
+          h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.json), h('textarea', { className: 'lf-textarea lf-template-json', rows: 12, spellCheck: false, value: editing.json, disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { json: event.target.value })) })),
+          h('div', { className: 'lf-approval-actions' }, h(Button, { variant: 'ghost', onClick: () => setEditing(null), disabled: busy === 'save' }, l.cancel), h(Button, { variant: 'primary', icon: 'check', busy: busy === 'save', disabled: busy === 'save', onClick: save }, busy === 'save' ? l.saving : l.save))) : null);
+    }
+
+    function ChatLaunchButton(props) {
+      const t = copy();
+      const chat = props.useChat((value) => value);
+      const draft = useMemo(() => conversationFromChat(chat, props.sessionId), [chat, props.sessionId]);
+      const turns = (draft.conversation.match(/^(?:用户|助手|User|Assistant)：/gm) || []).length;
+      function launch() {
+        queueLaunchDraft(draft);
+        try { if (typeof props.onOpen === 'function') props.onOpen(); } catch (_) {}
+      }
+      return h('button', {
+        type: 'button', className: 'lf-chat-launch', onClick: launch,
+        title: t.desk.chatLaunchAria, 'aria-label': t.desk.chatLaunchAria,
+      },
+        h(Icon, { name: 'loop', size: 15 }),
+        h('span', null, t.desk.chatLaunch),
+        turns ? h('span', { className: 'lf-chat-count', 'aria-hidden': 'true' }, String(turns)) : null);
+    }
+
     function Page() {
       const t = copy();
       const [, setLocaleRevision] = useState(0);
@@ -2360,6 +2532,7 @@ window.__ModuleLoader__.load({
       const [selectedRunId, setSelectedRunId] = useState(null);
       const [tab, setTab] = useState('desk');
       const [createOpen, setCreateOpen] = useState(false);
+      const [launchDraft, setLaunchDraft] = useState(null);
       const [toast, setToast] = useState(null);
       const [settingsDraft, setSettingsDraft] = useState(null);
       const [settingsDirty, setSettingsDirty] = useState(false);
@@ -2379,9 +2552,27 @@ window.__ModuleLoader__.load({
         localeListeners.add(listener);
         return function () { localeListeners.delete(listener); };
       }, []);
+      useEffect(function () {
+        function consumeLaunch() {
+          if (!pendingLaunchDraft) return;
+          const draft = pendingLaunchDraft;
+          pendingLaunchDraft = null;
+          setLaunchDraft(draft);
+          setCreateOpen(true);
+          setTab('desk');
+        }
+        launchListeners.add(consumeLaunch);
+        consumeLaunch();
+        return function () { launchListeners.delete(consumeLaunch); };
+      }, []);
 
       function notify(text, kind) {
         setToast({ id: Date.now() + Math.random(), text: text, kind: kind || 'success' });
+      }
+      function openCreate(seed) {
+        setLaunchDraft(seed || null);
+        setCreateOpen(true);
+        setTab('desk');
       }
       function defaultRunId(value) {
         const runs = (value && value.runs) || [];
@@ -2616,7 +2807,7 @@ window.__ModuleLoader__.load({
             icon: 'refresh', busy: manualRefresh, disabled: !data || manualRefresh, onClick: manualRefreshState,
             'aria-label': t.brand.refreshAria, title: t.brand.refreshAria,
           }, t.brand.refresh),
-          h(Button, { variant: 'primary', icon: 'plus', disabled: !data, onClick: function () { setCreateOpen(true); } }, t.brand.newPlan)));
+          h(Button, { variant: 'primary', icon: 'plus', disabled: !data, onClick: function () { openCreate(null); } }, t.brand.newPlan)));
 
       const rootStyle = h('style', null, CSS);
       if (!data) {
@@ -2674,17 +2865,19 @@ window.__ModuleLoader__.load({
       if (tab === 'runs') {
         panel = h(RunsTable, {
           data: data, onOpen: selectRun, onDeleteRun: handleDeleteRun,
-          onCreate: function () { setCreateOpen(true); },
+          onCreate: function () { openCreate(null); },
         });
       } else if (tab === 'settings') {
-        panel = h(SettingsPanel, {
-          data: data, draft: settingsDraft, dirty: settingsDirty, onChange: changeSettingsDraft,
-          onSave: handleSaveSettings, onDetect: handleDetectProviders,
-        });
+        panel = h(React.Fragment, null,
+          h(SettingsPanel, {
+            data: data, draft: settingsDraft, dirty: settingsDirty, onChange: changeSettingsDraft,
+            onSave: handleSaveSettings, onDetect: handleDetectProviders,
+          }),
+          h(TemplateManager, { data: data, onRefresh: manualRefreshState }));
       } else {
         panel = h(OrchestrationPage, {
           data: data, selectedRunId: selectedRunId, selectedRun: selectedRun, detailLoading: detailLoading,
-          onSelectRun: selectRun, onOpenCreate: function () { setCreateOpen(true); },
+          onSelectRun: selectRun, onOpenCreate: function () { openCreate(null); },
           onStartExisting: handleStartExisting, onDeletePlan: handleDeletePlan,
           onControl: handleControl, onDeleteRun: handleDeleteRun,
           onApprove: handleApproveGate, onReject: handleRejectGate,
@@ -2702,8 +2895,8 @@ window.__ModuleLoader__.load({
             h(Button, { size: 'sm', icon: 'refresh', busy: manualRefresh, disabled: manualRefresh, onClick: manualRefreshState }, t.common.retry)) : null,
           panel),
         createOpen ? h(CreateRunDialog, {
-          data: data, settings: data.settings || {}, onCreate: handleCreate, onStartExisting: handleStartExisting,
-          onClose: function () { setCreateOpen(false); },
+          data: data, settings: data.settings || {}, initialDraft: launchDraft, onCreate: handleCreate, onStartExisting: handleStartExisting,
+          onClose: function () { setCreateOpen(false); setLaunchDraft(null); },
         }) : null,
         h(Toast, { toast: toast, onClose: function () { setToast(null); } }));
     }
@@ -2980,6 +3173,8 @@ window.__ModuleLoader__.load({
       .lf-upstream-list { display:flex; flex-wrap:wrap; gap:5px; }
       .lf-upstream-chip { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:6px; font-size:11.5px;
         background:color-mix(in srgb, var(--lf-bg) 72%, transparent); border:1px solid var(--lf-b1); color:var(--lf-muted); }
+      .lf-gate-checklist { padding:9px 10px; border-radius:9px; background:color-mix(in srgb, var(--lf-warn) 8%, var(--lf-l1)); border:1px solid color-mix(in srgb, var(--lf-warn) 28%, var(--lf-b1)); }
+      .lf-gate-checklist-list { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; font-size:12.5px; color:var(--lf-text); }
       .lf-reject-panel { display:flex; flex-direction:column; gap:10px; padding:11px 12px; border-radius:10px; background:var(--lf-bg); border:1px solid var(--lf-b1); }
       .lf-reject-panel .lf-approval-actions { justify-content:flex-start; }
       .lf-approval-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
@@ -3277,7 +3472,23 @@ window.__ModuleLoader__.load({
       }
     `;
 
-    const CSS = CSS_BASE + CSS_LAYOUT;
+    const CSS_CHAT = `
+      .lf-chat-launch { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 9px; border-radius:999px;
+        border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary);
+        font:inherit; font-size:12px; font-weight:650; line-height:1; white-space:nowrap; cursor:pointer; }
+      .lf-chat-launch:hover { background:var(--dsw-alias-bg-layer-2); border-color:var(--dsw-alias-brand-primary); }
+      .lf-chat-launch:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:2px; }
+      .lf-chat-count { display:inline-flex; align-items:center; justify-content:center; min-width:16px; height:16px; padding:0 4px; border-radius:999px;
+        background:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); font-size:10px; font-weight:700; }
+      .lf-templates { margin-top:14px; display:flex; flex-direction:column; gap:10px; }
+      .lf-template-chips { display:flex; flex-wrap:wrap; gap:6px; }
+      .lf-template-list { display:flex; flex-direction:column; gap:6px; }
+      .lf-template-row { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:8px 10px; border:1px solid var(--lf-b1); border-radius:9px; background:var(--lf-l2); }
+      .lf-template-main { min-width:0; display:flex; flex-direction:column; gap:2px; }
+      .lf-template-editor { display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid var(--lf-b2); border-radius:10px; background:var(--lf-l2); }
+      .lf-template-json { font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:12px; min-height:220px; white-space:pre; }
+    `;
+    const CSS = CSS_BASE + CSS_LAYOUT + CSS_CHAT;
 
     function PanelIcon(props) {
       const size = typeof props === 'number' ? props : ((props && (props.size || props.width)) || 18);
@@ -3285,9 +3496,20 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'layout'],
       apply(ctx) {
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'loopautogo' }, Page));
+        // Direct entry inside the DeepSeek conversation composer: snapshots the
+        // current loaded user/assistant text, opens loopautogo, and prefills the
+        // create dialog. Only text blocks are imported (never reasoning/tool output).
+        try {
+          ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+            name: 'conversation.input.left', id: 'loopautogo-chat-launch', order: 30,
+            label: () => copy().desk.chatLaunch,
+          }, (props) => h(ChatLaunchButton, Object.assign({}, props, {
+            onOpen: () => { try { ctx.layout?.selectPanel?.('loopautogo'); } catch (_) {} },
+          }))));
+        } catch (_) {}
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: 'loopautogo', order: 35,
           label: () => (detectLang() === 'zh' ? PANEL_NAME : PANEL_NAME_EN),
