@@ -1,0 +1,70 @@
+{
+  "name": "loopautogo",
+  "version": "0.1.0",
+  "description": "loopautogo: turn conversations into durable multi-agent CLI workflows on DeepSeek Harness, with parallel branches, human approval gates and collected artifacts.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "loopautogo",
+    "agent-orchestration",
+    "multi-agent",
+    "human-in-the-loop",
+    "ai-agents",
+    "developer-tools",
+    "cli-orchestrator",
+    "workflow-automation"
+  ],
+  "author": "namejlt",
+  "homepage": "https://github.com/namejlt/loopautogo#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/namejlt/loopautogo.git"
+  },
+  "bugs": {
+    "url": "https://github.com/namejlt/loopautogo/issues"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "index.json",
+    "src",
+    "scripts",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test --test-reporter=spec test/*.test.js",
+    "check": "node scripts/check-syntax.mjs",
+    "market:index": "node scripts/build-market-index.mjs"
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

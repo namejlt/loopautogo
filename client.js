@@ -1,0 +1,3329 @@
+/*
+ * loopautogo — DSH Web client plugin.
+ * Plain browser JavaScript: no JSX, no build step, no external dependencies.
+ */
+window.__ModuleLoader__.load({
+  id: 'loopautogo',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+    const PANEL_NAME = 'loopautogo';
+    const PANEL_NAME_EN = 'loopautogo';
+    let hostLocale = '';
+    const localeListeners = new Set();
+    function setHostLocale(value) {
+      if (typeof value !== 'string' || !value || value === hostLocale) return;
+      hostLocale = value;
+      localeListeners.forEach((listener) => { try { listener(); } catch (_) {} });
+    }
+
+    function detectLang() {
+      try {
+        const nav = typeof navigator !== 'undefined' ? navigator : null;
+        const raw = hostLocale || (nav && (nav.language || (nav.languages && nav.languages[0]))) || 'zh-CN';
+        return /^zh\b|^zh-/i.test(String(raw)) ? 'zh' : 'en';
+      } catch (_) {
+        if (hostLocale) return /^zh\b|^zh-/i.test(hostLocale) ? 'zh' : 'en';
+        return 'zh';
+      }
+    }
+    function localeOf(lang) {
+      return lang === 'zh' ? 'zh-CN' : 'en-US';
+    }
+    function copy() {
+      return COPY[detectLang()];
+    }
+    function fmt(template, vars) {
+      return String(template).replace(/\{(\w+)\}/g, function (_, key) {
+        return vars && vars[key] !== undefined ? String(vars[key]) : '';
+      });
+    }
+
+    const COPY = {
+      zh: {
+        brand: {
+          title: 'loopautogo',
+          subtitle: '从对话到交付 · 多 Agent 并行 · 人工把关',
+          local: '本机运行',
+          newPlan: '从对话生成编排',
+          refresh: '刷新',
+          refreshAria: '刷新编排状态',
+        },
+        tabs: { aria: 'loopautogo 导航', desk: '编排台', runs: '运行记录', settings: '设置' },
+        common: {
+          close: '关闭', cancel: '取消', confirm: '确认', retry: '重试', save: '保存设置', saving: '保存中…',
+          discard: '丢弃更改', loading: '加载中…', preview: '预览', download: '下载', downloading: '下载中…',
+          open: '打开', delete: '删除', refresh: '刷新', optional: '可选', none: '—', dismiss: '关闭通知',
+          closePreview: '关闭预览', expand: '展开', collapse: '收起', back: '返回',
+        },
+        errors: {
+          network: '无法连接 loopautogo RPC。请确认插件 Host 已启用，然后重试。',
+          forbidden: '请求被 Host 拒绝（403）。请从已认证的 DSH 页面重试。',
+          unavailable: 'loopautogo 服务暂不可用（503）。请稍后重试或重新加载页面。',
+          request: 'loopautogo 请求失败。',
+          invalidJson: 'loopautogo 返回了无法解析的响应。',
+          initTitle: '无法加载编排台',
+          initDesc: '未能从本机 Host 读取状态。请检查 loopautogo 插件是否已在 DSH 中启用，然后重试。',
+          connectionBanner: '状态刷新失败：{message} 当前显示上次成功的数据。',
+          detailUnavailable: '无法显示该运行详情',
+          detailUnavailableHint: '选择其他运行，或刷新后重试。',
+          statusAria: '错误通知',
+        },
+        toasts: {
+          planSaved: '计划已保存（未启动）。',
+          planDeleted: '未启动的计划已删除。',
+          runStarted: '编排已生成并开始运行。',
+          approved: '审核已通过，流程继续。',
+          rejected: '已退回返工，将重新执行所选上游节点。',
+          deleted: '运行及其产物已删除。',
+          paused: '运行已暂停。', resumed: '运行已继续。', cancelled: '运行已取消。', retried: '运行已重试。',
+        },
+        statuses: {
+          pending: '待执行', running: '运行中', waiting_approval: '待审核', paused: '已暂停',
+          succeeded: '成功', failed: '失败', cancelled: '已取消',
+        },
+        roles: {
+          architect: '架构师', builder: '开发工程师', tester: '测试工程师', reviewer: '独立评审员',
+          reporter: '交付汇总员', human: '人工审核员', custom: '自定义', script: '脚本',
+        },
+        nodeTypes: { agent: 'Agent', human_gate: '人工关口', script: '脚本节点' },
+        templates: { standard: '标准交付', quick: '快速执行', custom: '自定义' },
+        providerNames: {
+          auto: '自动选择可用 CLI', mock: 'mock · 验收 / 演示', 'claude-code': 'Claude Code',
+          codex: 'Codex CLI', opencode: 'OpenCode', dsh: 'DeepSeek Harness', script: '脚本',
+        },
+        sources: { conversation: '对话', brief: '需求摘要', manual: '手动', plan: '计划' },
+        desk: {
+          queueTitle: '任务队列', queueCount: '{n} 个运行',
+          queueHint: '每 1.5 秒自动刷新 · 点击切换运行', pending: '待审核',
+          emptyEyebrow: '从一段需求开始',
+          emptyTitle: '把对话变成可交付的编排',
+          emptyDesc: 'loopautogo 把需求拆成带依赖的任务图，按并发上限调度多个 Agent，在关键关口停下来等你决定，并汇总每一步的产物。',
+          flow: { conversation: '对话', plan: '计划', parallel: '并行 Agent', review: '人工审核', artifacts: '产物' },
+          emptyCta: '从对话生成编排',
+          emptyHint: '不会自动跳过人工审核；Agent 无法代替你批准。',
+          selectHint: '从左侧选择一个运行查看详情。',
+          loadingDetail: '正在加载运行详情…',
+          runEyebrow: '运行详情', runGoal: '目标', metaWorkspace: '工作目录', metaExecutor: '执行器',
+          metaTemplate: '模板', metaStarted: '开始时间', metaDuration: '耗时', metaUpdated: '更新时间',
+          progress: '节点进度', progressAria: '节点进度 {done} / {total}',
+          gateSummary: '{n} 个人工关口等待你的决定',
+          gatePausedHint: '运行当前处于暂停状态。审核决定会被记录，但需点击“继续”才会调度后续节点。',
+          pause: '暂停', resume: '继续', cancelRun: '取消运行', retryRun: '重试', deleteRun: '删除运行',
+          confirmDeleteTitle: '删除这个运行？',
+          confirmDeleteDesc: '将永久删除运行 {id} 及其全部产物，无法恢复。',
+          confirmDeleteOk: '确认删除',
+          runningElapsed: '进行中', totalNodes: '{n} 个节点',
+          savedTitle: '已保存但未启动的计划', savedCount: '{n} 个',
+          savedStart: '启动', savedDelete: '删除',
+          savedConfirm: '删除这个未启动的计划？', savedConfirmOk: '确认删除',
+          savedNodes: '{n} 个节点', savedSavedAt: '保存于 {time}',
+        },
+        approval: {
+          eyebrow: '等待你的决定', note: '仅你本人可批准，Agent 不能审批。',
+          approve: '通过并继续', reject: '退回返工', confirmReject: '确认退回返工', cancelReject: '取消退回',
+          targetLabel: '退回目标节点',
+          targetHint: '选择需要重新执行的上游节点；它及其下游节点会被重置。',
+          commentLabel: '审核意见（退回时必填）',
+          commentPlaceholder: '通过可选填；退回请写明需要修改的具体内容…',
+          commentRequired: '退回返工必须填写具体的修改意见。',
+          targetRequired: '请选择要退回的上游节点。',
+          noCandidates: '没有可退回的非人工上游节点，请改为通过或取消运行。',
+          upstreamLabel: '上游与产物提示', upstreamNone: '没有上游节点', upstreamCount: '{title} · {n} 个产物',
+      defaultRejectHint: '默认退回：{title}', defaultBadge: '默认', round: '第 {n} 次审核',
+          pauseHint: '运行已暂停，审核后请点击“继续”。',
+        },
+        dag: {
+          title: '任务 DAG', subtitle: '按依赖分层 · 同层并行', stage: '阶段 {n}', parallel: '{n} 路并行',
+          nodeAria: '查看节点：{title}（{status}）', depends: '依赖：{deps}', noNodes: '计划中没有节点。',
+          attempt: '尝试 {n}', gateTag: '人工关口',
+        },
+        node: {
+          eyebrow: '节点详情', emptyTitle: '选择一个节点',
+          emptyDesc: '点击 DAG 中的节点，查看执行器、提示词、输出、错误和当前产物。',
+          role: '角色', executor: '执行器', model: '模型', attempt: '尝试次数', duration: '耗时',
+          exitCode: '退出码', nodeId: '节点 ID', type: '节点类型',
+          gateTitle: '人工审核结果', gateComment: '审核意见', gateTarget: '退回目标', gateAt: '决定时间',
+          gateEmptyComment: '未填写意见。', gateRound: '第 {n} 次审核',
+          reworkTitle: '返工反馈', reworkRound: '第 {n} 轮 · {from} · {time}',
+          prompt: '节点提示词', output: '输出', outputEmpty: '该节点尚无输出。', stderr: '标准错误 (stderr)',
+          artifactsTitle: '当前产物', artifactsEmpty: '该节点尚无当前产物。',
+          error: '节点错误', lastError: '上次尝试错误', retryNote: '节点会按策略自动重试。',
+        },
+        artifacts: {
+          title: '产物', subtitle: '仅显示当前有效版本 · 最终报告置顶',
+          kinds: { contract: '交付文件', stdout: '执行记录', diff: '变更差异', stderr: '错误日志', report: '最终报告', other: '其他' },
+          finalBadge: '最终报告', system: '系统', empty: '尚无当前产物。节点完成后会在这里汇总。',
+          previewAria: '预览产物：{name}', downloadAria: '下载产物：{name}', downloadError: '下载失败：{message}',
+          previewTitle: '产物预览', loading: '正在读取产物…', emptyText: '（文件内容为空）',
+          binary: '该文件是二进制或暂不支持内联预览。可下载文件，或从本机路径打开：',
+          imageFailed: '图片无法解码显示。可下载文件，或从本机路径打开：',
+          localPath: '本地路径', size: '大小', mediaType: '类型', imageAlt: '产物图片：{name}',
+          readError: '无法读取产物', emptyForPreview: '未选择产物。', units: ['B', 'KiB', 'MiB', 'GiB'],
+        },
+        timeline: {
+          title: '事件时间线', count: '{n} 条事件', expand: '展开事件时间线', collapse: '收起事件时间线',
+          showing: '显示最近 {n} 条，共 {total} 条', empty: '尚无事件。运行启动后会在这里记录进展。', unknown: '事件',
+          kinds: {
+            'run/created': '创建运行', 'run/started': '开始运行', 'run/paused': '暂停', 'run/resumed': '继续',
+            'run/cancelled': '取消', 'run/recovered': '恢复', 'run/succeeded': '运行成功', 'run/failed': '运行失败',
+            'node/queued': '节点排队', 'node/started': '节点开始', 'node/retry': '自动重试',
+            'node/succeeded': '节点完成', 'node/failed': '节点失败', 'gate/waiting': '等待审核',
+            'gate/approved': '审核通过', 'gate/rejected': '退回返工', 'artifact/collected': '收集产物',
+            'report/generated': '生成报告', log: '日志',
+          },
+        },
+        runs: {
+          title: '运行记录', subtitle: '{n} 个运行 · 点击标题打开编排台',
+          emptyTitle: '还没有运行记录', emptyDesc: '从一段对话或需求摘要生成编排，启动后会在这里留下可追溯的记录。',
+          create: '从对话生成编排', colTitle: '标题', colStatus: '状态', colProgress: '进度',
+          colProvider: '执行器', colUpdated: '更新时间', colDuration: '耗时', colArtifacts: '产物', colActions: '操作',
+          openAria: '打开运行：{title}', deleteAria: '删除运行：{title}',
+          confirmTitle: '确认删除运行？', confirmDesc: '将永久删除「{title}」及其 {n} 个产物，无法恢复。',
+          confirmOk: '确认删除', pending: '待审核', progressAria: '运行进度 {done} / {total}',
+        },
+        settings: {
+          title: '设置', subtitle: '设置保存在本机 $DSH_HOME/loopautogo，不会上传。',
+          policyTitle: '运行策略', policyDesc: '控制默认执行器、并发上限、超时与中断恢复。',
+          defaultProvider: '默认执行器',
+          defaultProviderHint: '新建编排未指定执行器时使用；“自动选择”会取第一个已启用且可用的 CLI。',
+          maxParallel: '全局并发上限', maxParallelHint: '1–8；运行还会受计划自身的并发上限约束。',
+          nodeTimeout: '单节点超时（秒）', nodeTimeoutHint: '10–7200 秒。',
+          maxAttempts: '节点最大尝试次数', maxAttemptsHint: '1–5 次（含首次）。',
+          autoStart: '生成后立即运行新计划', autoStartDesc: '关闭后，从对话生成的计划只保存，不自动启动。',
+          allowScripts: '允许脚本节点', allowScriptsDesc: '允许工作流运行脚本类型节点。',
+          allowScriptsRisk: '默认关闭。脚本节点会执行任意命令，并拥有当前用户权限；仅在你信任工作流来源时开启。',
+          autoResume: 'Host 重启后自动恢复中断运行', autoResumeDesc: '开启后自动继续；关闭时恢复为暂停，等你确认。',
+          workspaceTitle: '工作目录与演示', defaultWorkspace: '默认工作目录（可选）',
+        defaultWorkspaceHint: '留空时新建编排需在弹窗中填写项目绝对路径；保存的值必须是存在的绝对路径。',
+          mockDelay: '模拟延迟（毫秒）', mockDelayHint: '0–10000 ms，仅 mock 执行器用于演示调度与并发。',
+          dataDirLabel: '数据存储目录', dataDirValue: '$DSH_HOME/loopautogo（本地）',
+          providersTitle: '执行器', providersDesc: '启用 Agent CLI，并配置可执行文件覆盖、模型与权限模式。',
+          probeHint: '探测结果反映已保存的设置；修改后请保存并重新探测。',
+          mockTitle: 'mock · 常驻可用执行器', mockDesc: '仅验收/演示，不调用模型。始终可用，无需安装。',
+          detect: '重新探测', detecting: '探测中…', detected: '执行器探测完成。',
+          installed: '已安装', notInstalled: '未安装', available: '可用', unavailable: '不可用',
+          enabled: '已启用', disabled: '已在设置中禁用', enabledForUse: '启用此执行器',
+          enableDesc: '允许被手动选择或由“自动选择”命中。',
+          version: '版本', path: '路径', reason: '说明',
+          executable: '可执行文件覆盖', model: '模型（可选）', modelPlaceholder: '留空使用 CLI 默认模型',
+          defaultCmd: '默认命令：{cmd}', permission: '权限模式', noPermissionOptions: '该执行器没有可选权限模式。',
+          riskSuffix: '（放宽权限）', riskyTitle: '权限已放宽',
+          riskyNote: '该模式可能允许 CLI 修改更多文件或跳过确认。请确认任务、工作目录与提示词可信。',
+          saved: '所有更改已保存', dirty: '有未保存的更改', settingsSaved: '设置已保存。',
+          fixErrors: '请先修正标有提示的字段。',
+          invalidInt: '{label} 必须是 {min}–{max} 的整数。',
+          invalidWorkspace: '默认工作目录必须是绝对路径，或留空。',
+          disabledDefault: '默认执行器当前已禁用，请先启用它，或改为“自动选择”。',
+          detectFailed: '探测失败：{message}', saveFailed: '保存失败：{message}',
+          providerUnknown: '未探测',
+        },
+        create: {
+          title: '从对话生成编排',
+          subtitle: '粘贴需求或对话摘要；loopautogo 会生成带依赖的工作流，并按你选择的执行器运行。',
+          closeAria: '关闭新建编排弹窗',
+          conversation: '对话内容或需求摘要',
+          conversationPlaceholder: '例如：为一个待办事项 Web 应用设计并实现添加、完成和筛选功能，补充测试并给出验收报告。',
+          conversationHint: '必填 · 最多 30,000 字符。首个非空行会作为简短目标，全文作为对话上下文。',
+          fillSample: '填入演示需求',
+          sample: '为一个待办事项 Web 应用设计并实现添加、完成和筛选功能，补充测试并给出验收报告。',
+          titleLabel: '编排标题（可选）', titlePlaceholder: '留空则根据目标自动生成', titleHint: '最多 120 字符。',
+          workspaceLabel: '工作目录', workspacePlaceholder: 'C:\\projects\\my-app 或 /home/me/project',
+          workspaceHint: '必填 · 必须是本机已存在的绝对路径，Agent 将在此目录执行任务。',
+          template: '流程模板', templateStandard: '标准交付',
+          templateStandardDesc: '方案设计 → 开发实现 → 并行测试与评审 → 交付汇总',
+          templateQuick: '快速执行', templateQuickDesc: '实现与验证 → 交付汇总（适合小改动）',
+          provider: '执行器', providerAuto: '自动选择可用 CLI', providerMock: 'mock · 仅验收/演示，不调用模型',
+          providerHint: '不可用的执行器仍可选择，启动时会返回明确错误。',
+          providerCurrentUnavailable: '当前执行器不可用：{reason} 建议改用 mock，或先到设置中配置。',
+          providerCurrentDisabled: '当前执行器已在设置中禁用，请到设置中启用或改选。',
+          providerNoReal: '未检测到可用的 Agent CLI。仍可使用 mock（仅验收/演示，不调用模型），或先到设置中配置执行器。',
+          approvalCheck: '包含人工验收', approvalDesc: '在交付汇总后添加人工关口；只有你本人能通过或退回。',
+          startCheck: '生成后立即运行', startDesc: '取消勾选则只保存计划，不启动运行。',
+          goalPreview: '将发送的简短目标：{goal}',
+          requiredConversation: '请填写对话内容或需求摘要。',
+          requiredWorkspace: '请填写工作目录。',
+          workspaceAbsolute: '工作目录必须是绝对路径（例如 C:\\project 或 /home/me/project）。',
+          submitting: '生成中…', submitStart: '生成并运行', submitOnly: '生成编排',
+          retryStart: '重试启动', modifyPlan: '修改内容并重新生成',
+          planSavedStartFailed: '计划已保存，但启动失败：{message}',
+          planSavedRetryHint: '点击“重试启动”继续，计划不会重复创建；也可返回修改。',
+          startFailed: '启动失败：{message}',
+          demoPrefix: '【演示需求】',
+          busyNote: '正在处理，请稍候…',
+        },
+      },
+      en: {
+        brand: {
+          title: 'loopautogo', subtitle: 'Conversation to delivery · Parallel agents · Human gate',
+          local: 'On this device', newPlan: 'Plan from conversation', refresh: 'Refresh', refreshAria: 'Refresh orchestration state',
+        },
+        tabs: { aria: 'loopautogo navigation', desk: 'Desk', runs: 'Run history', settings: 'Settings' },
+        common: {
+          close: 'Close', cancel: 'Cancel', confirm: 'Confirm', retry: 'Retry', save: 'Save settings', saving: 'Saving…',
+          discard: 'Discard changes', loading: 'Loading…', preview: 'Preview', download: 'Download', downloading: 'Downloading…',
+          open: 'Open', delete: 'Delete', refresh: 'Refresh', optional: 'optional', none: '—', dismiss: 'Dismiss notification',
+          closePreview: 'Close preview', expand: 'Expand', collapse: 'Collapse', back: 'Back',
+        },
+        errors: {
+          network: 'Cannot reach the loopautogo RPC. Check that the plugin host is enabled, then retry.',
+          forbidden: 'The host rejected this request (403). Retry from an authenticated DSH page.',
+          unavailable: 'loopautogo is temporarily unavailable (503). Retry shortly or reload the page.',
+          request: 'loopautogo request failed.',
+          invalidJson: 'loopautogo returned a response that could not be parsed.',
+          initTitle: 'Unable to load the desk',
+          initDesc: 'State could not be read from the local host. Check that loopautogo is enabled in DSH, then retry.',
+          connectionBanner: 'State refresh failed: {message} Showing the last successful data.',
+          detailUnavailable: 'This run could not be displayed',
+          detailUnavailableHint: 'Select another run, or refresh and try again.',
+          statusAria: 'Error notification',
+        },
+        toasts: {
+          planSaved: 'Plan saved, not started.', planDeleted: 'Unstarted plan deleted.', runStarted: 'Orchestration generated and started.',
+          approved: 'Approved. The run can continue.', rejected: 'Sent back for rework. The selected upstream node will run again.',
+          deleted: 'Run and its artifacts deleted.',
+          paused: 'Run paused.', resumed: 'Run resumed.', cancelled: 'Run cancelled.', retried: 'Run retried.',
+        },
+        statuses: {
+          pending: 'Pending', running: 'Running', waiting_approval: 'Awaiting review', paused: 'Paused',
+          succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled',
+        },
+        roles: {
+          architect: 'Architect', builder: 'Builder', tester: 'Tester', reviewer: 'Independent reviewer',
+          reporter: 'Delivery reporter', human: 'Human reviewer', custom: 'Custom', script: 'Script',
+        },
+        nodeTypes: { agent: 'Agent', human_gate: 'Human gate', script: 'Script node' },
+        templates: { standard: 'Standard delivery', quick: 'Quick run', custom: 'Custom' },
+        providerNames: {
+          auto: 'Auto-select available CLI', mock: 'mock · acceptance / demo', 'claude-code': 'Claude Code',
+          codex: 'Codex CLI', opencode: 'OpenCode', dsh: 'DeepSeek Harness', script: 'Script',
+        },
+        sources: { conversation: 'Conversation', brief: 'Brief', manual: 'Manual', plan: 'Plan' },
+        desk: {
+          queueTitle: 'Run queue', queueCount: '{n} runs', queueHint: 'Auto-refreshes every 1.5 s · click to switch runs',
+          pending: 'Needs review', emptyEyebrow: 'Start with a conversation',
+          emptyTitle: 'Turn a conversation into a deliverable run',
+          emptyDesc: 'loopautogo turns a request into a dependency graph, schedules agents under a concurrency limit, pauses at human gates, and gathers every artifact.',
+          flow: { conversation: 'Conversation', plan: 'Plan', parallel: 'Parallel agents', review: 'Human review', artifacts: 'Artifacts' },
+          emptyCta: 'Plan from conversation', emptyHint: 'Human review is never skipped automatically. Agents cannot approve for you.',
+          selectHint: 'Select a run on the left to see its details.', loadingDetail: 'Loading run details…',
+          runEyebrow: 'Run detail', runGoal: 'Goal', metaWorkspace: 'Workspace', metaExecutor: 'Executors',
+          metaTemplate: 'Template', metaStarted: 'Started', metaDuration: 'Duration', metaUpdated: 'Updated',
+          progress: 'Node progress', progressAria: 'Node progress {done} / {total}',
+          gateSummary: '{n} human gate needs your decision', gatePausedHint: 'This run is paused. Your review is recorded, but click Resume to schedule what follows.',
+          pause: 'Pause', resume: 'Resume', cancelRun: 'Cancel run', retryRun: 'Retry', deleteRun: 'Delete run',
+          confirmDeleteTitle: 'Delete this run?', confirmDeleteDesc: 'Run {id} and all of its artifacts will be permanently deleted.',
+          confirmDeleteOk: 'Delete permanently', runningElapsed: 'in progress', totalNodes: '{n} nodes',
+          savedTitle: 'Saved plans not yet started', savedCount: '{n} plans',
+          savedStart: 'Start', savedDelete: 'Delete',
+          savedConfirm: 'Delete this unstarted plan?', savedConfirmOk: 'Delete plan',
+          savedNodes: '{n} nodes', savedSavedAt: 'Saved {time}',
+        },
+        approval: {
+          eyebrow: 'Your decision is required', note: 'Only you can approve. Agents cannot approve for you.',
+          approve: 'Approve and continue', reject: 'Send back for rework', confirmReject: 'Confirm rework', cancelReject: 'Cancel rework',
+          targetLabel: 'Rework target node', targetHint: 'Choose an upstream node to rerun. It and its downstream nodes will be reset.',
+          commentLabel: 'Review comment (required for rework)',
+          commentPlaceholder: 'Optional for approval; describe exactly what must change when sending back…',
+          commentRequired: 'A specific comment is required when sending work back.',
+          targetRequired: 'Choose an upstream node to send work back to.',
+          noCandidates: 'No non-human upstream node is available. Approve, or cancel the run.',
+          upstreamLabel: 'Upstream and artifact hints', upstreamNone: 'No upstream nodes',
+      upstreamCount: '{title} · {n} artifacts', defaultRejectHint: 'Default target: {title}', defaultBadge: 'default', round: 'Review attempt {n}',
+          pauseHint: 'The run is paused. Click Resume after reviewing.',
+        },
+        dag: {
+          title: 'Task DAG', subtitle: 'Layered by dependency · parallel within a layer', stage: 'Stage {n}',
+          parallel: '{n} parallel', nodeAria: 'Inspect node: {title} ({status})', depends: 'Depends on: {deps}',
+          noNodes: 'The plan has no nodes.', attempt: 'attempt {n}', gateTag: 'Human gate',
+        },
+        node: {
+          eyebrow: 'Node detail', emptyTitle: 'Select a node',
+          emptyDesc: 'Click a node in the DAG to inspect its executor, prompt, output, errors and current artifacts.',
+          role: 'Role', executor: 'Executor', model: 'Model', attempt: 'Attempts', duration: 'Duration',
+          exitCode: 'Exit code', nodeId: 'Node ID', type: 'Node type',
+          gateTitle: 'Human review result', gateComment: 'Review comment', gateTarget: 'Rework target',
+          gateAt: 'Decided at', gateEmptyComment: 'No comment was entered.', gateRound: 'Review attempt {n}',
+          reworkTitle: 'Rework feedback', reworkRound: 'Round {n} · {from} · {time}',
+          prompt: 'Node prompt', output: 'Output', outputEmpty: 'This node has no output yet.', stderr: 'Standard error (stderr)',
+          artifactsTitle: 'Current artifacts', artifactsEmpty: 'This node has no current artifacts.',
+          error: 'Node error', lastError: 'Last attempt error', retryNote: 'The node will be retried according to policy.',
+        },
+        artifacts: {
+          title: 'Artifacts', subtitle: 'Current versions only · final report first',
+          kinds: { contract: 'Contract', stdout: 'Run log', diff: 'Diff', stderr: 'Error log', report: 'Final report', other: 'Other' },
+          finalBadge: 'Final report', system: 'System', empty: 'No current artifacts yet. They will be collected here as nodes finish.',
+          previewAria: 'Preview artifact: {name}', downloadAria: 'Download artifact: {name}', downloadError: 'Download failed: {message}',
+          previewTitle: 'Artifact preview', loading: 'Reading artifact…', emptyText: '(empty file)',
+          binary: 'This file is binary or cannot be previewed inline. Download it, or open it from the local path:',
+          imageFailed: 'The image could not be decoded. Download it, or open it from the local path:',
+          localPath: 'Local path', size: 'Size', mediaType: 'Media type', imageAlt: 'Artifact image: {name}',
+          readError: 'Unable to read artifact', emptyForPreview: 'No artifact selected.', units: ['B', 'KiB', 'MiB', 'GiB'],
+        },
+        timeline: {
+          title: 'Event timeline', count: '{n} events', expand: 'Expand event timeline', collapse: 'Collapse event timeline',
+          showing: 'Showing the latest {n} of {total}', empty: 'No events yet. Progress will appear here once the run starts.', unknown: 'Event',
+          kinds: {
+            'run/created': 'Run created', 'run/started': 'Run started', 'run/paused': 'Paused', 'run/resumed': 'Resumed',
+            'run/cancelled': 'Cancelled', 'run/recovered': 'Recovered', 'run/succeeded': 'Run succeeded', 'run/failed': 'Run failed',
+            'node/queued': 'Node queued', 'node/started': 'Node started', 'node/retry': 'Auto retry',
+            'node/succeeded': 'Node finished', 'node/failed': 'Node failed', 'gate/waiting': 'Awaiting review',
+            'gate/approved': 'Approved', 'gate/rejected': 'Sent back for rework', 'artifact/collected': 'Artifact collected',
+            'report/generated': 'Report generated', log: 'Log',
+          },
+        },
+        runs: {
+          title: 'Run history', subtitle: '{n} runs · click a title to open it on the desk',
+          emptyTitle: 'No runs yet', emptyDesc: 'Generate an orchestration from a conversation or brief. Started runs leave an inspectable record here.',
+          create: 'Plan from conversation', colTitle: 'Title', colStatus: 'Status', colProgress: 'Progress', colProvider: 'Executors',
+          colUpdated: 'Updated', colDuration: 'Duration', colArtifacts: 'Artifacts', colActions: 'Actions',
+          openAria: 'Open run: {title}', deleteAria: 'Delete run: {title}',
+          confirmTitle: 'Delete this run?', confirmDesc: '“{title}” and its {n} artifacts will be permanently deleted.',
+          confirmOk: 'Delete permanently', pending: 'Needs review', progressAria: 'Run progress {done} / {total}',
+        },
+        settings: {
+          title: 'Settings', subtitle: 'Settings are stored locally at $DSH_HOME/loopautogo and never uploaded.',
+          policyTitle: 'Run policy', policyDesc: 'Control the default executor, concurrency, timeouts and interruption recovery.',
+          defaultProvider: 'Default executor',
+          defaultProviderHint: 'Used when a new plan leaves the executor unspecified. Auto picks the first enabled, available CLI.',
+          maxParallel: 'Global concurrency limit', maxParallelHint: '1–8. A run is also limited by its plan concurrency.',
+          nodeTimeout: 'Node timeout (seconds)', nodeTimeoutHint: '10–7200 seconds.',
+          maxAttempts: 'Maximum node attempts', maxAttemptsHint: '1–5 attempts including the first.',
+          autoStart: 'Start new plans immediately', autoStartDesc: 'When off, a plan generated from conversation is saved but not started.',
+          allowScripts: 'Allow script nodes', allowScriptsDesc: 'Allow script-type nodes to run in workflows.',
+          allowScriptsRisk: 'Off by default. Script nodes execute arbitrary commands with your user privileges. Enable only for workflows you trust.',
+          autoResume: 'Resume interrupted runs after host restart', autoResumeDesc: 'When off, interrupted runs recover as paused and wait for you.',
+          workspaceTitle: 'Workspace and demo', defaultWorkspace: 'Default workspace (optional)',
+        defaultWorkspaceHint: 'Leave empty to enter the project path in the Create dialog. A saved value must be an existing absolute path.',
+          mockDelay: 'Simulated delay (ms)', mockDelayHint: '0–10000 ms. Used only by mock to demonstrate scheduling and concurrency.',
+          dataDirLabel: 'Data directory', dataDirValue: '$DSH_HOME/loopautogo (local)',
+          providersTitle: 'Executors', providersDesc: 'Enable agent CLIs and configure command overrides, models and permission modes.',
+          probeHint: 'Probe results reflect saved settings. After editing, save and probe again.',
+          mockTitle: 'mock · always-available executor', mockDesc: 'Acceptance / demo only. Does not call a model. Always available, no installation needed.',
+          detect: 'Probe again', detecting: 'Probing…', detected: 'Executor probe finished.',
+          installed: 'Installed', notInstalled: 'Not installed', available: 'Available', unavailable: 'Unavailable',
+          enabled: 'Enabled', disabled: 'Disabled in settings', enabledForUse: 'Enable this executor', enableDesc: 'Allow manual selection and auto-selection.',
+          version: 'Version', path: 'Path', reason: 'Reason',
+          executable: 'Executable override', model: 'Model (optional)', modelPlaceholder: 'Empty uses the CLI default model',
+          defaultCmd: 'Default command: {cmd}', permission: 'Permission mode', noPermissionOptions: 'No permission modes for this executor.',
+          riskSuffix: ' (broadened)', riskyTitle: 'Permissions broadened',
+          riskyNote: 'This mode may let the CLI change more files or skip confirmations. Make sure the task, workspace and prompt are trusted.',
+          saved: 'All changes saved', dirty: 'Unsaved changes', settingsSaved: 'Settings saved.',
+          fixErrors: 'Fix the highlighted fields first.',
+          invalidInt: '{label} must be an integer from {min} to {max}.',
+          invalidWorkspace: 'Default workspace must be an absolute path, or empty.',
+          disabledDefault: 'The default executor is disabled. Enable it first, or choose Auto.',
+          detectFailed: 'Probe failed: {message}', saveFailed: 'Save failed: {message}', providerUnknown: 'Not probed',
+        },
+        create: {
+          title: 'Plan from conversation',
+          subtitle: 'Paste a request or conversation summary. loopautogo builds a dependency-aware workflow and runs it with your chosen executor.',
+          closeAria: 'Close new orchestration dialog',
+          conversation: 'Conversation or requirement summary',
+          conversationPlaceholder: 'Example: Design and implement add, complete and filter features for a to-do web app, add tests and produce an acceptance report.',
+          conversationHint: 'Required · up to 30,000 characters. The first non-empty line becomes the short goal; the full text becomes conversation context.',
+          fillSample: 'Fill demo request',
+          sample: 'Design and implement add, complete and filter features for a to-do web app, add tests and produce an acceptance report.',
+          titleLabel: 'Orchestration title (optional)', titlePlaceholder: 'Leave empty to derive one from the goal', titleHint: 'Up to 120 characters.',
+          workspaceLabel: 'Workspace', workspacePlaceholder: 'C:\\projects\\my-app or /home/me/project',
+          workspaceHint: 'Required · an existing absolute local path where agents will work.',
+          template: 'Workflow template', templateStandard: 'Standard delivery',
+          templateStandardDesc: 'Design → build → parallel test and review → delivery summary',
+          templateQuick: 'Quick run', templateQuickDesc: 'Build and verify → delivery summary (for small changes)',
+          provider: 'Executor', providerAuto: 'Auto-select an available CLI', providerMock: 'mock · acceptance/demo only, no model call',
+          providerHint: 'Unavailable executors remain selectable; starting will return a clear error.',
+          providerCurrentUnavailable: 'The selected executor is unavailable: {reason} Use mock instead, or configure it in Settings.',
+          providerCurrentDisabled: 'The selected executor is disabled in Settings. Enable it or pick another one.',
+          providerNoReal: 'No available agent CLI was detected. You can still use mock (acceptance/demo, no model call), or configure an executor in Settings.',
+          approvalCheck: 'Include human acceptance', approvalDesc: 'Adds a human gate after the delivery summary. Only you can approve or send back.',
+          startCheck: 'Start immediately after generation', startDesc: 'Uncheck to save the plan without starting a run.',
+          goalPreview: 'Short goal to send: {goal}',
+          requiredConversation: 'Enter a conversation or requirement summary.',
+          requiredWorkspace: 'Enter a workspace.',
+          workspaceAbsolute: 'Workspace must be an absolute path (for example C:\\project or /home/me/project).',
+          submitting: 'Generating…', submitStart: 'Generate and run', submitOnly: 'Generate plan',
+          retryStart: 'Retry start', modifyPlan: 'Edit and generate a new plan',
+          planSavedStartFailed: 'The plan was saved, but starting failed: {message}',
+          planSavedRetryHint: 'Click Retry start to continue without creating a duplicate plan, or go back and edit.',
+          startFailed: 'Start failed: {message}', demoPrefix: '[Demo request] ', busyNote: 'Working, please wait…',
+        },
+      },
+    };
+
+    const RPC_URL = (() => {
+      try {
+        return new URL('api/loopautogo/rpc', document.baseURI).toString();
+      } catch (_) {
+        return 'api/loopautogo/rpc';
+      }
+    })();
+
+    async function rpc(action, payload, signal) {
+      const t = copy();
+      let res;
+      try {
+        res = await fetch(RPC_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-loopautogo': '1' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          body: JSON.stringify(Object.assign({ action: action }, payload || {})),
+          signal: signal,
+        });
+      } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        const err = new Error(t.errors.network);
+        err.code = 'NETWORK';
+        throw err;
+      }
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (_) {
+        data = null;
+      }
+      if (res.ok && data && data.ok === true) return data.value;
+      const serverError = data && data.error && typeof data.error === 'object' ? data.error : {};
+      let message;
+      if (res.status === 403) {
+        message = t.errors.forbidden + (serverError.message ? ' ' + serverError.message : '');
+      } else if (res.status === 503) {
+        message = t.errors.unavailable + (serverError.message ? ' ' + serverError.message : '');
+      } else if (serverError.message) {
+        message = 'HTTP ' + res.status + ' · ' + serverError.message;
+      } else if (res.ok) {
+        message = t.errors.invalidJson;
+      } else {
+        message = t.errors.request + ' HTTP ' + res.status + (res.statusText ? ' ' + res.statusText : '');
+      }
+      const err = new Error(message);
+      err.code = serverError.code || 'HTTP_' + res.status;
+      err.status = res.status;
+      err.details = serverError.details;
+      throw err;
+    }
+
+    const DEFAULT_COMMANDS = { 'claude-code': 'claude', codex: 'codex', opencode: 'opencode', dsh: 'dsh' };
+    const PROVIDER_IDS = ['claude-code', 'codex', 'opencode', 'dsh'];
+    const RISKY_PERMISSIONS = { bypassPermissions: true, 'danger-full-access': true };
+    const FALLBACK_PERMISSIONS = {
+      'claude-code': ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan'],
+      codex: ['read-only', 'workspace-write', 'danger-full-access'],
+      opencode: ['safe', 'auto'],
+      dsh: ['workspace-write', 'danger-full-access'],
+    };
+    const TERMINAL_STATUSES = { succeeded: true, failed: true, cancelled: true };
+    const EVENT_META = {
+      'run/created': ['file', 'idle'], 'run/started': ['play', 'brand'], 'run/paused': ['pause', 'warn'],
+      'run/resumed': ['play', 'brand'], 'run/cancelled': ['square', 'idle'], 'run/recovered': ['refresh', 'warn'],
+      'run/succeeded': ['check', 'success'], 'run/failed': ['alert', 'error'], 'node/queued': ['clock', 'idle'],
+      'node/started': ['play', 'brand'], 'node/retry': ['refresh', 'warn'], 'node/succeeded': ['check', 'success'],
+      'node/failed': ['alert', 'error'], 'gate/waiting': ['lock', 'warn'], 'gate/approved': ['shield', 'success'],
+      'gate/rejected': ['refresh', 'warn'], 'artifact/collected': ['file', 'brand'],
+      'report/generated': ['file', 'success'], log: ['terminal', 'idle'],
+    };
+
+    function statusTone(status) {
+      if (status === 'running') return 'brand';
+      if (status === 'waiting_approval' || status === 'paused') return 'warn';
+      if (status === 'succeeded') return 'success';
+      if (status === 'failed') return 'error';
+      return 'idle';
+    }
+    function statusLabel(status, t) {
+      return (t.statuses && t.statuses[status]) || status || '—';
+    }
+    function roleLabel(role, t) {
+      return (t.roles && t.roles[role]) || role || '—';
+    }
+    function providerLabel(id, t) {
+      if (!id) return '—';
+      return (t.providerNames && t.providerNames[id]) || id;
+    }
+    function templateLabel(id, t) {
+      return (t.templates && t.templates[id]) || id || '—';
+    }
+    function kindLabel(kind, t) {
+      return (t.artifacts.kinds && t.artifacts.kinds[kind]) || t.artifacts.kinds.other;
+    }
+    function eventLabel(type, t) {
+      return (t.timeline.kinds && t.timeline.kinds[type]) || t.timeline.unknown;
+    }
+    function formatBytes(size, t) {
+      const n = Number(size);
+      if (!Number.isFinite(n) || n < 0) return '—';
+      const units = t.artifacts.units;
+      let value = n;
+      let unit = 0;
+      while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+      }
+      return (unit === 0 ? String(Math.round(value)) : value.toFixed(value >= 10 ? 1 : 2)) + ' ' + units[unit];
+    }
+    function formatDuration(ms) {
+      const n = Number(ms);
+      if (!Number.isFinite(n) || n < 0) return '—';
+      if (n < 1000) return Math.round(n) + ' ms';
+      if (n < 60000) return (n / 1000).toFixed(n < 10000 ? 2 : 1) + ' s';
+      if (n < 3600000) return Math.floor(n / 60000) + 'm ' + Math.round((n % 60000) / 1000) + 's';
+      return Math.floor(n / 3600000) + 'h ' + Math.floor((n % 3600000) / 60000) + 'm';
+    }
+    function localDate(value, lang, withSeconds) {
+      const date = new Date(value);
+      if (!value || !Number.isFinite(date.getTime())) return '—';
+      try {
+        return date.toLocaleString(localeOf(lang), {
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+          second: withSeconds ? '2-digit' : undefined, hour12: false,
+        });
+      } catch (_) {
+        return date.toLocaleString();
+      }
+    }
+    function shortDate(value, lang) {
+      const date = new Date(value);
+      if (!value || !Number.isFinite(date.getTime())) return '—';
+      try {
+        return date.toLocaleString(localeOf(lang), {
+          month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+        });
+      } catch (_) {
+        return date.toLocaleString();
+      }
+    }
+    function clockTime(value, lang) {
+      const date = new Date(value);
+      if (!value || !Number.isFinite(date.getTime())) return '--:--:--';
+      try {
+        return date.toLocaleTimeString(localeOf(lang), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+      } catch (_) {
+        return '--:--:--';
+      }
+    }
+    function clampText(text, max) {
+      const s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+      return s.length > max ? s.slice(0, max - 1) + '…' : s;
+    }
+    function looksAbsolute(value) {
+      return /^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\/.test(value) || /^\//.test(value);
+    }
+    function firstGoalLine(text, max) {
+      const line = String(text || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean) || String(text || '').trim();
+      return line.length > max ? line.slice(0, max) : line;
+    }
+    function sameJson(a, b) {
+      try {
+        return JSON.stringify(a) === JSON.stringify(b);
+      } catch (_) {
+        return false;
+      }
+    }
+    function clone(value) {
+      try {
+        return JSON.parse(JSON.stringify(value));
+      } catch (_) {
+        return value;
+      }
+    }
+    function artifactIsActive(artifact) {
+      return artifact && artifact.active !== false;
+    }
+    function pendingGateNodes(run) {
+      if (!run || !run.workflow || !Array.isArray(run.workflow.nodes)) return [];
+      return run.workflow.nodes.filter((def) => {
+        if (!def || def.type !== 'human_gate') return false;
+        const node = run.nodes && run.nodes[def.id];
+        return Boolean(node && node.status === 'waiting_approval' && node.gate && node.gate.status === 'pending');
+      });
+    }
+    function computeGateCandidates(run, gateDef) {
+      const defs = (run && run.workflow && run.workflow.nodes) || [];
+      const byId = new Map(defs.map((d) => [d.id, d]));
+      const distances = new Map();
+      const queue = [];
+      const direct = (gateDef && gateDef.dependsOn) || [];
+      direct.forEach((id) => {
+        if (byId.has(id) && !distances.has(id)) {
+          distances.set(id, 1);
+          queue.push(id);
+        }
+      });
+      while (queue.length) {
+        const id = queue.shift();
+        const def = byId.get(id);
+        const deps = (def && def.dependsOn) || [];
+        deps.forEach((dep) => {
+          if (byId.has(dep) && !distances.has(dep)) {
+            distances.set(dep, distances.get(id) + 1);
+            queue.push(dep);
+          }
+        });
+      }
+      return Array.from(distances.entries())
+        .map(([id, distance]) => ({ def: byId.get(id), distance: distance }))
+        .filter((item) => item.def && item.def.type !== 'human_gate')
+        .sort((a, b) => a.distance - b.distance || defs.indexOf(a.def) - defs.indexOf(b.def));
+    }
+    function computeDagLayers(nodes) {
+      const defs = Array.isArray(nodes) ? nodes : [];
+      const byId = new Map(defs.map((d) => [d.id, d]));
+      const memo = new Map();
+      const visiting = new Set();
+      function level(id) {
+        if (memo.has(id)) return memo.get(id);
+        if (visiting.has(id)) return 0;
+        visiting.add(id);
+        const def = byId.get(id);
+        let max = -1;
+        ((def && def.dependsOn) || []).forEach((dep) => {
+          if (byId.has(dep)) max = Math.max(max, level(dep));
+        });
+        visiting.delete(id);
+        const value = max + 1;
+        memo.set(id, value);
+        return value;
+      }
+      const map = new Map();
+      defs.forEach((def, index) => {
+        const lv = level(def.id);
+        if (!map.has(lv)) map.set(lv, []);
+        map.get(lv).push({ def: def, index: index });
+      });
+      return Array.from(map.entries()).sort((a, b) => a[0] - b[0]).map(([lv, items]) => ({ level: lv, items: items }));
+    }
+    function eventMeta(type) {
+      return EVENT_META[type] || ['info', 'idle'];
+    }
+    function safeBase64Bytes(b64) {
+      const clean = String(b64 || '').replace(/\s+/g, '');
+      const binary = atob(clean);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+    function triggerBlobDownload(result, fallbackName) {
+      const rawName = String(result.name || fallbackName || 'artifact.bin');
+      const name = rawName.replace(/[\\/:*?"<>|]+/g, '_').replace(/^\.+/, '') || 'artifact.bin';
+      const bytes = safeBase64Bytes(result.base64);
+      const blob = new Blob([bytes], { type: result.mediaType || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.style.display = 'none';
+      a.setAttribute('rel', 'noopener');
+      document.body.appendChild(a);
+      try {
+        a.click();
+      } finally {
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+    }
+
+    const ICONS = {
+      loop: [
+        ['path', { d: 'M15.8 5.3 8.2 9.1' }], ['path', { d: 'M6.3 13.8 10 18.9' }],
+        ['path', { d: 'M15.2 19.2 17 12.3' }], ['circle', { cx: 17.2, cy: 4.4, r: 2.1 }],
+        ['circle', { cx: 5.8, cy: 11.8, r: 2.1 }], ['circle', { cx: 12.2, cy: 20, r: 2.1 }],
+      ],
+      plus: [['path', { d: 'M12 5v14' }], ['path', { d: 'M5 12h14' }]],
+      refresh: [
+        ['path', { d: 'M20 11a8 8 0 0 0-14.9-3.5' }], ['path', { d: 'M4 4v4h4' }],
+        ['path', { d: 'M4 13a8 8 0 0 0 14.9 3.5' }], ['path', { d: 'M20 20v-4h-4' }],
+      ],
+      play: [['path', { d: 'M7 4.5 20 12 7 19.5z' }]],
+      pause: [['rect', { x: 6, y: 4, width: 4, height: 16, rx: 1 }], ['rect', { x: 14, y: 4, width: 4, height: 16, rx: 1 }]],
+      square: [['rect', { x: 5, y: 5, width: 14, height: 14, rx: 2 }]],
+      trash: [
+        ['path', { d: 'M4 7h16' }], ['path', { d: 'M9 7V4h6v3' }], ['path', { d: 'M6 7l1 13h10l1-13' }],
+        ['path', { d: 'M10 11v5' }], ['path', { d: 'M14 11v5' }],
+      ],
+      sliders: [
+        ['path', { d: 'M4 6h10' }], ['path', { d: 'M18 6h2' }], ['path', { d: 'M4 12h2' }],
+        ['path', { d: 'M10 12h10' }], ['path', { d: 'M4 18h8' }], ['path', { d: 'M16 18h4' }],
+        ['circle', { cx: 16, cy: 6, r: 2 }], ['circle', { cx: 8, cy: 12, r: 2 }], ['circle', { cx: 14, cy: 18, r: 2 }],
+      ],
+      history: [
+        ['path', { d: 'M3 12a9 9 0 1 0 3-6.7' }], ['path', { d: 'M3 4v5h5' }],
+        ['path', { d: 'M12 7v5l3 2' }],
+      ],
+      download: [['path', { d: 'M12 3v12' }], ['path', { d: 'm7 10 5 5 5-5' }], ['path', { d: 'M4 20h16' }]],
+      eye: [
+        ['path', { d: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z' }],
+        ['circle', { cx: 12, cy: 12, r: 3 }],
+      ],
+      check: [['path', { d: 'm4 12.5 5 5L20 6.5' }]],
+      x: [['path', { d: 'M6 6l12 12' }], ['path', { d: 'M18 6 6 18' }]],
+      alert: [['path', { d: 'M12 3 2.5 20h19L12 3z' }], ['path', { d: 'M12 9v5' }], ['path', { d: 'M12 17.2v.1' }]],
+      clock: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 7v5l3 2' }]],
+      folder: [['path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }]],
+      file: [['path', { d: 'M6 3h8l4 4v14H6z' }], ['path', { d: 'M14 3v4h4' }]],
+      shield: [
+        ['path', { d: 'M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6l8-3z' }],
+        ['path', { d: 'm9 12 2 2 4-4' }],
+      ],
+      terminal: [
+        ['rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }],
+        ['path', { d: 'm7 9 3 3-3 3' }], ['path', { d: 'M13 15h4' }],
+      ],
+      cpu: [
+        ['rect', { x: 6, y: 6, width: 12, height: 12, rx: 2 }], ['rect', { x: 9, y: 9, width: 6, height: 6, rx: 1 }],
+        ['path', { d: 'M9 2v4' }], ['path', { d: 'M15 2v4' }], ['path', { d: 'M9 18v4' }], ['path', { d: 'M15 18v4' }],
+        ['path', { d: 'M2 9h4' }], ['path', { d: 'M2 15h4' }], ['path', { d: 'M18 9h4' }], ['path', { d: 'M18 15h4' }],
+      ],
+      arrowRight: [['path', { d: 'M4 12h15' }], ['path', { d: 'm13 6 6 6-6 6' }]],
+      chevronDown: [['path', { d: 'm6 9 6 6 6-6' }]],
+      chevronRight: [['path', { d: 'm9 6 6 6-6 6' }]],
+      lock: [
+        ['rect', { x: 4, y: 10, width: 16, height: 11, rx: 2 }],
+        ['path', { d: 'M8 10V7a4 4 0 0 1 8 0v3' }], ['path', { d: 'M12 14v3' }],
+      ],
+      info: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 11v6' }], ['path', { d: 'M12 7.2v.1' }]],
+      message: [['path', { d: 'M4 5h16v11H9l-5 4z' }], ['path', { d: 'M8 9h8' }], ['path', { d: 'M8 12h5' }]],
+      list: [['path', { d: 'M8 6h12' }], ['path', { d: 'M8 12h12' }], ['path', { d: 'M8 18h12' }], ['path', { d: 'M4 6h.1' }], ['path', { d: 'M4 12h.1' }], ['path', { d: 'M4 18h.1' }]],
+    };
+
+    function Icon(props) {
+      const name = props && props.name;
+      const size = (props && props.size) || 18;
+      const shapes = ICONS[name] || ICONS.info;
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+        focusable: 'false', className: 'lf-icon' + (props && props.className ? ' ' + props.className : ''),
+      }, shapes.map((shape, index) => h(shape[0], Object.assign({ key: index }, shape[1]))));
+    }
+
+    function Spinner(props) {
+      const size = (props && props.size) || 16;
+      return h('svg', { className: 'lf-spinner', width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+        h('circle', { cx: 12, cy: 12, r: 9, fill: 'none', stroke: 'currentColor', strokeOpacity: 0.25, strokeWidth: 2.5 }),
+        h('path', { d: 'M21 12a9 9 0 0 0-9-9', fill: 'none', stroke: 'currentColor', strokeWidth: 2.5, strokeLinecap: 'round' }));
+    }
+
+    function StatusPill(props) {
+      const t = copy();
+      const status = props.status || 'pending';
+      const tone = statusTone(status);
+      return h('span', { className: 'lf-pill lf-pill-' + tone + (props.small ? ' lf-pill-sm' : '') },
+        h('span', { className: 'lf-dot' + (status === 'running' ? ' lf-dot-running' : ''), 'aria-hidden': 'true' }),
+        h('span', null, statusLabel(status, t)));
+    }
+
+    function Button(props) {
+      const variant = props.variant || 'secondary';
+      const size = props.size || 'md';
+      const busy = Boolean(props.busy);
+      const disabled = Boolean(props.disabled) || busy;
+      const rest = {};
+      Object.keys(props).forEach((key) => {
+        if (!['variant', 'size', 'busy', 'disabled', 'icon', 'children', 'type', 'className'].includes(key)) rest[key] = props[key];
+      });
+      const classes = ['lf-btn', 'lf-btn-' + variant, size === 'sm' ? 'lf-btn-sm' : '', props.className || ''].filter(Boolean).join(' ');
+      return h('button', Object.assign({ type: props.type || 'button', className: classes, disabled: disabled, 'aria-busy': busy || undefined }, rest),
+        busy ? h(Spinner, { size: 14 }) : (props.icon ? h(Icon, { name: props.icon, size: size === 'sm' ? 14 : 16 }) : null),
+        props.children !== undefined && props.children !== null ? h('span', { className: 'lf-btn-label' }, props.children) : null);
+    }
+
+    function Toggle(props) {
+      const id = props.id;
+      return h('label', { className: 'lf-switch-row' + (props.disabled ? ' is-disabled' : ''), htmlFor: id },
+        h('span', { className: 'lf-switch-text' },
+          h('span', { className: 'lf-switch-label', id: id + '-label' }, props.label),
+          props.description ? h('span', { className: 'lf-switch-desc', id: id + '-desc' }, props.description) : null),
+        h('span', { className: 'lf-switch-control' },
+          h('input', {
+            id: id, type: 'checkbox', className: 'lf-switch-input', checked: Boolean(props.checked), disabled: Boolean(props.disabled),
+            role: 'switch', 'aria-checked': Boolean(props.checked), 'aria-labelledby': id + '-label', 'aria-describedby': props.description ? id + '-desc' : undefined,
+            onChange: (event) => props.onChange(Boolean(event.target.checked)),
+          }),
+          h('span', { className: 'lf-switch-track', 'aria-hidden': 'true' }, h('span', { className: 'lf-switch-thumb' }))));
+    }
+
+    function Toast(props) {
+      const t = copy();
+      const toast = props.toast;
+      if (!toast) return null;
+      const isError = toast.kind === 'error';
+      return h('div', { className: 'lf-toast' + (isError ? ' lf-toast-error' : ' lf-toast-success'), role: isError ? 'alert' : 'status', 'aria-atomic': 'true' },
+        h(Icon, { name: isError ? 'alert' : 'check', size: 17, className: isError ? 'lf-fg-error' : 'lf-fg-success' }),
+        h('div', { className: 'lf-toast-text' }, toast.text),
+        h('button', { type: 'button', className: 'lf-btn lf-btn-ghost lf-btn-sm lf-icon-only', onClick: props.onClose, 'aria-label': t.common.dismiss },
+          h(Icon, { name: 'x', size: 14 })));
+    }
+
+    function Modal(props) {
+      const dialogRef = useRef(null);
+      const busyRef = useRef(Boolean(props.busy));
+      const closeRef = useRef(props.onClose);
+      busyRef.current = Boolean(props.busy);
+      closeRef.current = props.onClose;
+      useEffect(() => {
+        if (!props.open) return undefined;
+        const previous = document.activeElement;
+        const dialog = dialogRef.current;
+        const selector = props.initialFocusSelector || 'textarea:not([disabled]), input:not([disabled]), select:not([disabled]), button:not([disabled])';
+        const timer = setTimeout(() => {
+          if (!dialogRef.current) return;
+          const target = dialogRef.current.querySelector(selector) || dialogRef.current.querySelector('button:not([disabled])');
+          if (target && typeof target.focus === 'function') target.focus();
+        }, 0);
+        function onKeyDown(event) {
+          if (event.key === 'Escape') {
+            if (!busyRef.current) {
+              event.preventDefault();
+              closeRef.current();
+            }
+            return;
+          }
+          if (event.key !== 'Tab' || !dialogRef.current) return;
+          const focusable = Array.from(dialogRef.current.querySelectorAll(
+            'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )).filter((el) => el.offsetParent !== null || el === document.activeElement);
+          if (!focusable.length) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+          clearTimeout(timer);
+          document.removeEventListener('keydown', onKeyDown);
+          if (previous && typeof previous.focus === 'function' && document.contains(previous)) {
+            try { previous.focus(); } catch (_) { /* noop */ }
+          }
+        };
+      }, [props.open]);
+      if (!props.open) return null;
+      const onBackdrop = (event) => {
+        if (event.target === event.currentTarget && !busyRef.current) closeRef.current();
+      };
+      return h('div', { className: 'lf-modal-backdrop', onMouseDown: onBackdrop },
+        h('div', {
+          ref: dialogRef, className: 'lf-modal' + (props.wide ? ' lf-modal-wide' : ''), role: 'dialog', 'aria-modal': 'true',
+          'aria-labelledby': props.titleId, 'aria-busy': props.busy || undefined,
+        }, props.children));
+    }
+
+    function EmptyDesk(props) {
+      const t = copy();
+      const steps = [
+        ['message', t.desk.flow.conversation], ['list', t.desk.flow.plan], ['cpu', t.desk.flow.parallel],
+        ['shield', t.desk.flow.review], ['folder', t.desk.flow.artifacts],
+      ];
+      return h('section', { className: 'lf-card lf-empty', 'aria-labelledby': 'lf-empty-title' },
+        h('div', { className: 'lf-empty-icon' }, h(Icon, { name: 'loop', size: 34 })),
+        h('div', { className: 'lf-eyebrow' }, t.desk.emptyEyebrow),
+        h('h2', { id: 'lf-empty-title' }, t.desk.emptyTitle),
+        h('p', { className: 'lf-empty-desc' }, t.desk.emptyDesc),
+        h('div', { className: 'lf-flow', role: 'list', 'aria-label': t.desk.emptyTitle },
+          steps.map((step, index) => h(React.Fragment, { key: step[1] },
+            h('div', { className: 'lf-flow-step', role: 'listitem' }, h(Icon, { name: step[0], size: 16 }), h('span', null, step[1])),
+            index < steps.length - 1 ? h('span', { className: 'lf-flow-arrow', 'aria-hidden': 'true' }, h(Icon, { name: 'arrowRight', size: 16 })) : null))),
+        h(Button, { variant: 'primary', icon: 'plus', onClick: props.onCreate }, t.desk.emptyCta),
+        h('p', { className: 'lf-empty-hint' }, h(Icon, { name: 'lock', size: 13 }), h('span', null, t.desk.emptyHint)));
+    }
+
+    function ApprovalCard(props) {
+      const t = copy();
+      const run = props.run;
+      const def = props.gateDef;
+      const node = (run.nodes && run.nodes[def.id]) || {};
+      const candidates = useMemo(() => computeGateCandidates(run, def), [run.workflow, def]);
+      const initialTarget = useMemo(() => {
+        const requested = (node.gate && node.gate.rejectTo) || def.rejectTo;
+        const explicit = requested && candidates.find((item) => item.def.id === requested);
+        return explicit ? explicit.def.id : (candidates[0] ? candidates[0].def.id : '');
+      }, [candidates, def, node.gate]);
+      const [comment, setComment] = useState('');
+      const [target, setTarget] = useState(initialTarget);
+      const [rejecting, setRejecting] = useState(false);
+      const [busy, setBusy] = useState('');
+      const [error, setError] = useState('');
+      const [fieldError, setFieldError] = useState('');
+      const textareaRef = useRef(null);
+
+      const byId = useMemo(() => new Map(run.workflow.nodes.map((item) => [item.id, item])), [run.workflow]);
+      const upstream = useMemo(() => (def.dependsOn || []).map((id) => byId.get(id)).filter(Boolean), [def, byId]);
+      const upstreamArtifacts = useMemo(() => {
+        const ids = new Set(def.dependsOn || []);
+        return (run.artifacts || []).filter((artifact) => artifactIsActive(artifact) && ids.has(artifact.nodeId));
+      }, [run.artifacts, def]);
+      const attempt = Number.isFinite(Number(node.attempt)) && Number(node.attempt) > 0 ? Number(node.attempt) : null;
+
+      async function approve() {
+        if (busy) return;
+        setError('');
+        setFieldError('');
+        setBusy('approve');
+        try {
+          await props.onApprove(run.id, def.id, comment.trim());
+        } catch (err) {
+          setError(err && err.message ? err.message : String(err));
+        } finally {
+          setBusy('');
+        }
+      }
+      async function reject() {
+        if (busy) return;
+        setError('');
+        setFieldError('');
+        if (!candidates.length || !target) {
+          setFieldError(t.approval.targetRequired);
+          return;
+        }
+        if (!comment.trim()) {
+          setFieldError(t.approval.commentRequired);
+          if (textareaRef.current) textareaRef.current.focus();
+          return;
+        }
+        setBusy('reject');
+        try {
+          await props.onReject(run.id, def.id, target, comment.trim());
+        } catch (err) {
+          setError(err && err.message ? err.message : String(err));
+        } finally {
+          setBusy('');
+        }
+      }
+
+      return h('section', {
+        className: 'lf-approval', 'aria-labelledby': 'lf-approval-title-' + def.id,
+        'data-gate-id': def.id,
+      },
+        h('div', { className: 'lf-approval-head' },
+          h('div', { className: 'lf-approval-heading' },
+            h('div', { className: 'lf-approval-icon' }, h(Icon, { name: 'lock', size: 19 })),
+            h('div', null,
+              h('div', { className: 'lf-eyebrow lf-eyebrow-warn' }, t.approval.eyebrow, attempt ? ' · ' + fmt(t.approval.round, { n: attempt }) : ''),
+              h('h3', { id: 'lf-approval-title-' + def.id }, def.title || t.nodeTypes.human_gate))),
+          h('span', { className: 'lf-pill lf-pill-warn' }, h('span', { className: 'lf-dot lf-dot-running', 'aria-hidden': 'true' }), statusLabel('waiting_approval', t))),
+        h('div', { className: 'lf-approval-note', role: 'note' }, h(Icon, { name: 'shield', size: 16 }), h('span', null, t.approval.note)),
+        def.instructions ? h('p', { className: 'lf-approval-instructions' }, def.instructions) : null,
+        run.status === 'paused' ? h('div', { className: 'lf-banner lf-banner-warn', role: 'status' }, h(Icon, { name: 'pause', size: 15 }), h('span', { className: 'lf-grow' }, t.approval.pauseHint)) : null,
+        h('div', { className: 'lf-upstream' },
+          h('div', { className: 'lf-upstream-label' }, t.approval.upstreamLabel),
+          upstream.length
+            ? h('div', { className: 'lf-upstream-list' }, upstream.map((dep) => {
+              const count = upstreamArtifacts.filter((artifact) => artifact.nodeId === dep.id).length;
+              return h('span', { className: 'lf-upstream-chip', key: dep.id },
+                h(Icon, { name: dep.type === 'human_gate' ? 'shield' : (dep.type === 'script' ? 'terminal' : 'file'), size: 13 }),
+                h('span', null, fmt(t.approval.upstreamCount, { title: dep.title || dep.id, n: count })));
+            }))
+            : h('span', { className: 'lf-hint' }, t.approval.upstreamNone)),
+        h('div', { className: 'lf-field' },
+          h('label', { className: 'lf-label', htmlFor: 'lf-gate-comment-' + def.id }, t.approval.commentLabel),
+          h('textarea', {
+            id: 'lf-gate-comment-' + def.id, ref: textareaRef, className: 'lf-textarea lf-gate-comment',
+            value: comment, onChange: (event) => { setComment(event.target.value); if (fieldError) setFieldError(''); },
+            placeholder: t.approval.commentPlaceholder, maxLength: 4000, rows: 3, disabled: Boolean(busy),
+            'aria-invalid': fieldError ? 'true' : undefined, 'aria-describedby': fieldError ? 'lf-gate-error-' + def.id : undefined,
+          }),
+          fieldError ? h('p', { className: 'lf-field-error', id: 'lf-gate-error-' + def.id, role: 'alert' }, fieldError) : null),
+        error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
+          h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, error)) : null,
+        rejecting ? h('div', { className: 'lf-reject-panel' },
+          h('div', { className: 'lf-field' },
+            h('label', { className: 'lf-label', htmlFor: 'lf-gate-target-' + def.id }, t.approval.targetLabel),
+            h('select', {
+              id: 'lf-gate-target-' + def.id, className: 'lf-select', value: target, disabled: Boolean(busy) || !candidates.length,
+              onChange: (event) => { setTarget(event.target.value); if (fieldError) setFieldError(''); },
+            }, candidates.length
+              ? candidates.map((item) => h('option', { key: item.def.id, value: item.def.id }, (item.def.title || item.def.id) + (item.def.id === initialTarget ? ' · ' + t.approval.defaultBadge : '')))
+              : h('option', { value: '' }, t.approval.noCandidates)),
+            h('p', { className: 'lf-hint' }, t.approval.targetHint),
+            !candidates.length ? h('p', { className: 'lf-field-error' }, t.approval.noCandidates) : null),
+          h('div', { className: 'lf-approval-actions' },
+            h(Button, { variant: 'ghost', disabled: Boolean(busy), onClick: () => { setRejecting(false); setFieldError(''); } }, t.approval.cancelReject),
+            h(Button, { variant: 'danger', icon: 'refresh', busy: busy === 'reject', disabled: Boolean(busy) || !candidates.length, onClick: reject }, t.approval.confirmReject)))
+          : null,
+        h('div', { className: 'lf-approval-actions' },
+          !rejecting ? h(Button, { variant: 'warn', icon: 'refresh', disabled: Boolean(busy), onClick: () => { setRejecting(true); setError(''); } }, t.approval.reject) : null,
+          h(Button, { variant: 'primary', icon: 'check', busy: busy === 'approve', disabled: Boolean(busy), onClick: approve }, t.approval.approve)));
+    }
+
+    function DagBoard(props) {
+      const t = copy();
+      const run = props.run;
+      const nodes = (run.workflow && run.workflow.nodes) || [];
+      const layers = useMemo(() => computeDagLayers(nodes), [nodes]);
+      const selectedId = props.selectedNodeId;
+      function defsLabel(deps) {
+        if (!deps || !deps.length) return t.desk.metaTemplate ? '—' : '—';
+        const byId = new Map(nodes.map((def) => [def.id, def]));
+        return deps.map((id) => (byId.get(id) && byId.get(id).title) || id).join(', ');
+      }
+      function durationOf(node) {
+        if (!node) return null;
+        if (Number.isFinite(Number(node.durationMs))) return Number(node.durationMs);
+        if (node.startedAt && node.endedAt) {
+          const delta = new Date(node.endedAt).getTime() - new Date(node.startedAt).getTime();
+          return Number.isFinite(delta) && delta >= 0 ? delta : null;
+        }
+        return null;
+      }
+      return h('section', { className: 'lf-card lf-card-pad lf-dag-block', 'aria-labelledby': 'lf-dag-title' },
+        h('div', { className: 'lf-section-head' },
+          h('div', null,
+            h('h3', { id: 'lf-dag-title' }, t.dag.title),
+            h('div', { className: 'lf-section-sub' }, t.dag.subtitle)),
+          h('span', { className: 'lf-section-sub' }, fmt(t.desk.totalNodes, { n: nodes.length }))),
+        !nodes.length ? h('p', { className: 'lf-muted' }, t.dag.noNodes) : h('div', { className: 'lf-dag-scroll', tabIndex: 0, 'aria-label': t.dag.title },
+          h('div', { className: 'lf-dag' }, layers.map((layer, layerIndex) => {
+            const isParallel = layer.items.length > 1;
+            return h(React.Fragment, { key: 'layer-' + layer.level },
+              h('div', { className: 'lf-dag-col' + (isParallel ? ' is-parallel' : '') },
+                h('div', { className: 'lf-dag-col-head' },
+                  h('span', null, fmt(t.dag.stage, { n: layer.level + 1 })),
+                  isParallel ? h('span', { className: 'lf-parallel-tag' }, fmt(t.dag.parallel, { n: layer.items.length })) : null),
+                h('div', { className: 'lf-dag-col-nodes' + (isParallel ? ' is-parallel' : '') },
+                  layer.items.map((item) => {
+                    const def = item.def;
+                    const node = (run.nodes && run.nodes[def.id]) || {};
+                    const status = node.status || 'pending';
+                    const selected = selectedId === def.id;
+                    const isGate = def.type === 'human_gate';
+                    const isScript = def.type === 'script';
+                    const iconName = isGate ? 'shield' : (isScript ? 'terminal' : 'cpu');
+                    const executor = isGate ? t.roles.human : providerLabel(node.provider || def.provider || 'auto', t);
+                    const dur = durationOf(node);
+                    const attempt = Number(node.attempt);
+                    const depends = (def.dependsOn || []).map((id) => {
+                      const dep = nodes.find((candidate) => candidate.id === id);
+                      return dep ? (dep.title || dep.id) : id;
+                    });
+                    return h('button', {
+                      key: def.id, type: 'button', className: 'lf-node-card' + (selected ? ' is-selected' : '') + (isGate ? ' is-gate' : ''),
+                      onClick: () => props.onSelectNode(def.id), 'aria-pressed': selected,
+                      'aria-label': fmt(t.dag.nodeAria, { title: def.title || def.id, status: statusLabel(status, t) }),
+                      title: depends.length ? fmt(t.dag.depends, { deps: depends.join(', ') }) : undefined,
+                    },
+                      h('div', { className: 'lf-node-top' },
+                        h('span', { className: 'lf-node-index' }, String(item.index + 1).padStart(2, '0')),
+                        h('span', { className: 'lf-node-title' }, def.title || def.id),
+                        h(Icon, { name: iconName, size: 15, className: 'lf-node-type-icon' })),
+                      h('div', { className: 'lf-node-role' },
+                        h('span', null, roleLabel(def.role, t)),
+                        def.type && def.type !== 'agent' ? h('span', { className: 'lf-node-type-tag' }, t.nodeTypes[def.type] || def.type) : null),
+                      h(StatusPill, { status: status, small: true }),
+                      h('div', { className: 'lf-node-foot' },
+                        h('span', { className: 'lf-mini-tag', title: executor }, clip(executor, 22)),
+                        Number.isFinite(attempt) && attempt > 0 ? h('span', { className: 'lf-mini-tag' }, fmt(t.dag.attempt, { n: attempt })) : null,
+                        dur !== null ? h('span', { className: 'lf-mini-tag' }, formatDuration(dur)) : null,
+                        isGate ? h('span', { className: 'lf-mini-tag lf-mini-tag-warn' }, t.dag.gateTag) : null));
+                  }))),
+              layerIndex < layers.length - 1 ? h('div', { className: 'lf-dag-connector', 'aria-hidden': 'true' }, h(Icon, { name: 'arrowRight', size: 17 })) : null);
+          }))));
+      function clip(value, max) {
+        const s = String(value || '');
+        return s.length > max ? s.slice(0, max - 1) + '…' : s;
+      }
+    }
+
+    function gateStatusText(gate, t) {
+      const status = gate && gate.status;
+      if (status === 'pending') return t.statuses.waiting_approval;
+      if (status === 'approved') return t.timeline.kinds['gate/approved'];
+      if (status === 'rejected') return t.timeline.kinds['gate/rejected'];
+      return statusLabel(status, t);
+    }
+    function gateStatusTone(gate) {
+      const status = gate && gate.status;
+      if (status === 'approved') return 'success';
+      if (status === 'rejected' || status === 'pending') return 'warn';
+      return 'idle';
+    }
+    function finalArtifactOf(run) {
+      if (!run || !run.finalReport) return null;
+      const active = (run.artifacts || []).filter(artifactIsActive);
+      const ref = run.finalReport;
+      const id = typeof ref === 'string' ? ref : (ref && ref.id);
+      if (id) {
+        const byId = active.find((artifact) => artifact.id === id);
+        if (byId) return byId;
+      }
+      const byName = active.find((artifact) => artifact.name === 'FINAL_REPORT.md' && artifact.kind === 'report');
+      if (byName) return byName;
+      if (ref && typeof ref === 'object' && !ref.id && ref.name) {
+        return active.find((artifact) => artifact.name === ref.name) || null;
+      }
+      return null;
+    }
+
+    function NodePanel(props) {
+      const t = copy();
+      const lang = detectLang();
+      const run = props.run;
+      const def = props.def;
+      const node = props.node || {};
+      if (!def) {
+        return h('section', { className: 'lf-card lf-node-detail', 'aria-label': t.node.eyebrow },
+          h('div', { className: 'lf-node-empty' },
+            h('div', { className: 'lf-node-empty-icon' }, h(Icon, { name: 'cpu', size: 25 })),
+            h('h3', null, t.node.emptyTitle),
+            h('p', null, t.node.emptyDesc)));
+      }
+      const titleOf = (id) => {
+        if (!id) return '—';
+        const found = (run.workflow.nodes || []).find((item) => item.id === id);
+        return found ? (found.title || id) : id;
+      };
+      const status = node.status || 'pending';
+      const errorText = node.error || node.lastError;
+      const gate = node.gate;
+      const reworks = (run.reworkFeedback && run.reworkFeedback[def.id]) || [];
+      const nodeArtifacts = (run.artifacts || []).filter((artifact) => artifactIsActive(artifact) && artifact.nodeId === def.id);
+      const duration = Number.isFinite(Number(node.durationMs)) ? Number(node.durationMs)
+        : (node.startedAt && node.endedAt ? new Date(node.endedAt).getTime() - new Date(node.startedAt).getTime() : null);
+      const provider = node.provider || def.provider || (def.type === 'human_gate' ? 'human' : 'auto');
+      const executor = def.type === 'human_gate' ? t.roles.human : (def.type === 'script' ? t.nodeTypes.script : providerLabel(provider, t));
+      const model = node.model || def.model || null;
+      const attempt = Number.isFinite(Number(node.attempt)) ? Number(node.attempt) : 0;
+      const typeLabel = t.nodeTypes[def.type] || def.type || '—';
+      const promptText = (node.prompt !== undefined && node.prompt !== null && String(node.prompt)) || def.instructions || '';
+      return h('section', { className: 'lf-card lf-node-detail', 'aria-labelledby': 'lf-node-detail-title' },
+        h('div', { className: 'lf-section-head' },
+          h('div', null,
+            h('div', { className: 'lf-eyebrow' }, t.node.eyebrow),
+            h('h3', { id: 'lf-node-detail-title' }, def.title || def.id)),
+          h(StatusPill, { status: status })),
+        h('div', { className: 'lf-kv-grid' },
+          kv(t.node.role, roleLabel(def.role, t)),
+          kv(t.node.type, typeLabel),
+          kv(t.node.executor, executor),
+          model ? kv(t.node.model, model) : null,
+          kv(t.node.attempt, String(attempt) + (def.maxAttempts ? ' / ' + def.maxAttempts : '')),
+          duration !== null && Number.isFinite(duration) && duration >= 0 ? kv(t.node.duration, formatDuration(duration)) : null,
+          Number.isFinite(Number(node.exitCode)) ? kv(t.node.exitCode, String(node.exitCode)) : null,
+          kv(t.node.nodeId, def.id)),
+        gate ? h('div', { className: 'lf-gate-result' },
+          h('div', { className: 'lf-gate-result-head' },
+            h('strong', null, t.node.gateTitle),
+            h('span', { className: 'lf-pill lf-pill-' + gateStatusTone(gate) + ' lf-pill-sm' }, gateStatusText(gate, t))),
+          h('div', { className: 'lf-kv-grid' },
+            kv(t.node.gateComment, gate.comment ? gate.comment : t.node.gateEmptyComment, true),
+            gate.targetNodeId ? kv(t.node.gateTarget, titleOf(gate.targetNodeId)) : null,
+            gate.decidedAt ? kv(t.node.gateAt, localDate(gate.decidedAt, lang, true)) : null,
+            Number.isFinite(Number(gate.round)) && Number(gate.round) > 0 ? kv(t.node.gateRound, String(gate.round)) : null)) : null,
+        errorText ? h('div', { className: 'lf-error-card' },
+          h('div', { className: 'lf-error-card-head' }, h(Icon, { name: 'alert', size: 15 }),
+            h('strong', null, node.error ? t.node.error : t.node.lastError)),
+          h('pre', null, String(errorText)),
+          !node.error && node.lastError && !TERMINAL_STATUSES[status] ? h('div', { className: 'lf-error-note' }, h(Icon, { name: 'refresh', size: 13 }), h('span', null, t.node.retryNote)) : null) : null,
+        reworks.length ? h('div', { className: 'lf-feedback-card' },
+          h('div', { className: 'lf-feedback-head' }, h(Icon, { name: 'refresh', size: 15 }), h('strong', null, t.node.reworkTitle)),
+          reworks.map((item, index) => h('div', { className: 'lf-feedback-item', key: index },
+            h('div', { className: 'lf-feedback-meta' }, fmt(t.node.reworkRound, {
+              n: item.round || index + 1, from: item.fromTitle || titleOf(item.from) || '—', time: localDate(item.at, lang, true),
+            })),
+            h('p', null, item.comment || t.node.gateEmptyComment)))) : null,
+        promptText ? h('details', { className: 'lf-details' },
+          h('summary', null, t.node.prompt, h('span', { className: 'lf-details-extra' }, ' · ' + formatBytes(new TextEncoder().encode(promptText).length, t))),
+          h('div', { className: 'lf-details-body' },
+            h('pre', { className: 'lf-pre', tabIndex: 0, 'aria-label': t.node.prompt }, promptText))) : null,
+        h('div', { className: 'lf-output-block' },
+          h('div', { className: 'lf-subhead' }, h('strong', null, t.node.output)),
+          node.output !== undefined && node.output !== null && String(node.output).length > 0
+            ? h('pre', { className: 'lf-pre', tabIndex: 0, 'aria-label': t.node.output }, String(node.output))
+            : h('div', { className: 'lf-output-empty' }, t.node.outputEmpty)),
+        node.stderr && String(node.stderr).trim() ? h('details', { className: 'lf-details lf-details-error' },
+          h('summary', null, t.node.stderr),
+          h('div', { className: 'lf-details-body' },
+            h('pre', { className: 'lf-pre lf-pre-error', tabIndex: 0, 'aria-label': t.node.stderr }, String(node.stderr)))) : null,
+        h('div', { className: 'lf-output-block' },
+          h('div', { className: 'lf-subhead' }, h('strong', null, t.node.artifactsTitle), h('span', { className: 'lf-count-text' }, String(nodeArtifacts.length))),
+          nodeArtifacts.length
+            ? h('div', { className: 'lf-node-artifacts' }, nodeArtifacts.map((artifact) => h('div', { className: 'lf-node-artifact', key: artifact.id },
+              h(Icon, { name: 'file', size: 15 }),
+              h('div', { className: 'lf-node-artifact-main' },
+                h('div', { className: 'lf-node-artifact-name' }, artifact.name),
+                h('div', { className: 'lf-artifact-meta' },
+                  h('span', { className: 'lf-kind-badge' }, kindLabel(artifact.kind, t)),
+                  h('span', null, formatBytes(artifact.size, t)),
+                  h('span', null, artifact.mediaType || '—'))),
+              h(Button, { size: 'sm', icon: 'eye', onClick: () => props.onPreview(artifact), 'aria-label': fmt(t.artifacts.previewAria, { name: artifact.name }) }, t.common.preview))))
+            : h('div', { className: 'lf-output-empty' }, t.node.artifactsEmpty)));
+
+      function kv(label, value, wrap) {
+        return h('div', { className: 'lf-kv' + (wrap ? ' lf-kv-wide' : '') },
+          h('span', { className: 'lf-kv-label' }, label),
+          h('span', { className: 'lf-kv-value' }, value));
+      }
+    }
+
+    function ArtifactPreviewModal(props) {
+      const t = copy();
+      const artifact = props.artifact;
+      const [loading, setLoading] = useState(true);
+      const [result, setResult] = useState(null);
+      const [error, setError] = useState('');
+      const [attempt, setAttempt] = useState(0);
+      const [downloadBusy, setDownloadBusy] = useState(false);
+      const [downloadError, setDownloadError] = useState('');
+      const [imageFailed, setImageFailed] = useState(false);
+      useEffect(() => {
+        const controller = new AbortController();
+        let alive = true;
+        setLoading(true);
+        setError('');
+        setResult(null);
+        setImageFailed(false);
+        props.onReadArtifact(props.runId, artifact.id, controller.signal).then((value) => {
+          if (!alive) return;
+          setResult(value);
+          setLoading(false);
+        }).catch((err) => {
+          if (!alive || (err && err.name === 'AbortError')) return;
+          setError(err && err.message ? err.message : String(err));
+          setLoading(false);
+        });
+        return () => { alive = false; controller.abort(); };
+      }, [props.runId, artifact.id, attempt]);
+      async function download() {
+        if (!result || downloadBusy) return;
+        setDownloadBusy(true);
+        setDownloadError('');
+        try {
+          triggerBlobDownload(result, artifact.name);
+        } catch (err) {
+          setDownloadError(fmt(t.artifacts.downloadError, { message: err && err.message ? err.message : String(err) }));
+        } finally {
+          setDownloadBusy(false);
+        }
+      }
+      const mediaType = (result && result.mediaType) || artifact.mediaType || 'application/octet-stream';
+      const isImage = /^image\//i.test(mediaType);
+      const localPath = (result && result.path) || artifact.path || artifact.relativePath || '';
+      let body;
+      if (loading) {
+        body = h('div', { className: 'lf-preview-state', role: 'status' }, h(Spinner, { size: 20 }), h('span', null, t.artifacts.loading));
+      } else if (error) {
+        body = h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
+          h(Icon, { name: 'alert', size: 17 }),
+          h('div', { className: 'lf-grow' },
+            h('strong', null, t.artifacts.readError + '：'),
+            h('div', null, error)),
+          h(Button, { size: 'sm', icon: 'refresh', onClick: () => setAttempt((n) => n + 1) }, t.common.retry));
+      } else if (result && result.textual) {
+        body = h('pre', { className: 'lf-pre lf-preview-pre', tabIndex: 0, 'aria-label': result.name || artifact.name },
+          result.text !== undefined && result.text !== null && result.text !== '' ? result.text : t.artifacts.emptyText);
+      } else if (result && isImage && result.base64 && !imageFailed) {
+        body = h('div', { className: 'lf-preview-image-wrap' },
+          h('img', {
+            className: 'lf-preview-image', alt: fmt(t.artifacts.imageAlt, { name: result.name || artifact.name }),
+            src: 'data:' + mediaType + ';base64,' + result.base64, onError: () => setImageFailed(true),
+          }));
+      } else {
+        body = h('div', { className: 'lf-binary-note' + (result && isImage && imageFailed ? ' lf-binary-error' : '') },
+          h(Icon, { name: 'file', size: 23 }),
+          h('div', null,
+            h('p', null, result && isImage && imageFailed ? t.artifacts.imageFailed : t.artifacts.binary),
+            h('p', { className: 'lf-binary-type' }, mediaType + ' · ' + formatBytes((result && result.size) || artifact.size, t)),
+            localPath ? h('div', { className: 'lf-local-path' }, h('span', { className: 'lf-kv-label' }, t.artifacts.localPath), h('code', { className: 'lf-path' }, localPath)) : null));
+      }
+      return h(Modal, { open: true, titleId: 'lf-preview-title', onClose: props.onClose, wide: true, initialFocusSelector: '.lf-modal-close' },
+        h('div', { className: 'lf-modal-head' },
+          h('div', { className: 'lf-modal-heading' },
+            h('div', { className: 'lf-eyebrow' }, t.artifacts.previewTitle),
+            h('h2', { id: 'lf-preview-title' }, (result && result.name) || artifact.name || t.artifacts.previewTitle)),
+          h('button', { type: 'button', className: 'lf-btn lf-btn-ghost lf-btn-sm lf-icon-only lf-modal-close', onClick: props.onClose, 'aria-label': t.common.closePreview },
+            h(Icon, { name: 'x', size: 17 }))),
+        h('div', { className: 'lf-modal-body lf-preview-body' },
+          h('div', { className: 'lf-preview-meta' },
+            h('span', { className: 'lf-kind-badge' }, kindLabel(artifact.kind, t)),
+            mediaType ? h('span', { className: 'lf-mini-tag' }, mediaType) : null,
+            h('span', { className: 'lf-mini-tag' }, formatBytes((result && result.size) || artifact.size, t)),
+            localPath ? h('span', { className: 'lf-preview-path', title: localPath }, localPath) : null),
+          downloadError ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
+            h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, downloadError)) : null,
+          h('div', { className: 'lf-preview-content' }, body)),
+        h('div', { className: 'lf-modal-foot' },
+          h(Button, { variant: 'primary', icon: 'download', busy: downloadBusy, disabled: loading || Boolean(error) || !result, onClick: download }, downloadBusy ? t.common.downloading : t.common.download),
+          h(Button, { onClick: props.onClose }, t.common.close)));
+    }
+
+    function ArtifactPanel(props) {
+      const t = copy();
+      const lang = detectLang();
+      const run = props.run;
+      const [downloadingId, setDownloadingId] = useState('');
+      const [downloadError, setDownloadError] = useState('');
+      const active = useMemo(() => (run.artifacts || []).filter(artifactIsActive), [run.artifacts]);
+      const finalArtifact = useMemo(() => finalArtifactOf(run), [run.finalReport, run.artifacts]);
+      const groups = useMemo(() => {
+        const order = ['contract', 'stdout', 'diff', 'stderr', 'report', 'other'];
+        const rest = active.filter((artifact) => !finalArtifact || artifact.id !== finalArtifact.id);
+        const result = [];
+        order.forEach((kind) => {
+          const items = rest.filter((artifact) => {
+            const k = artifact.kind || 'other';
+            return kind === 'other' ? order.indexOf(k) === -1 || k === 'other' : k === kind;
+          });
+          if (items.length) result.push({ key: kind, label: kindLabel(kind, t), items: items });
+        });
+        return result;
+      }, [active, finalArtifact, lang]);
+      const nodeTitles = useMemo(() => {
+        const map = new Map();
+        ((run.workflow && run.workflow.nodes) || []).forEach((def) => map.set(def.id, def.title || def.id));
+        return map;
+      }, [run.workflow]);
+      async function download(artifact) {
+        if (downloadingId) return;
+        setDownloadingId(artifact.id);
+        setDownloadError('');
+        try {
+          const result = await props.onReadArtifact(run.id, artifact.id);
+          triggerBlobDownload(result, artifact.name);
+        } catch (err) {
+          setDownloadError(fmt(t.artifacts.downloadError, { message: err && err.message ? err.message : String(err) }));
+        } finally {
+          setDownloadingId('');
+        }
+      }
+      function row(artifact, isFinal) {
+        const nodeTitle = artifact.nodeId ? (nodeTitles.get(artifact.nodeId) || artifact.nodeId) : t.artifacts.system;
+        return h('article', { className: 'lf-artifact-item' + (isFinal ? ' lf-artifact-final' : ''), key: artifact.id, 'aria-label': artifact.name },
+          h('div', { className: 'lf-artifact-top' },
+            h(Icon, { name: isFinal ? 'shield' : 'file', size: 16, className: isFinal ? 'lf-fg-brand' : '' }),
+            h('div', { className: 'lf-artifact-name' }, artifact.name),
+            h('span', { className: 'lf-kind-badge' + (isFinal ? ' lf-kind-final' : '') }, isFinal ? t.artifacts.finalBadge : kindLabel(artifact.kind, t))),
+          h('div', { className: 'lf-artifact-meta' },
+            h('span', { className: 'lf-artifact-node', title: nodeTitle }, h(Icon, { name: 'cpu', size: 12 }), h('span', null, nodeTitle)),
+            h('span', null, formatBytes(artifact.size, t)),
+            artifact.mediaType ? h('span', { className: 'lf-artifact-mime' }, artifact.mediaType) : null),
+          h('div', { className: 'lf-artifact-actions' },
+            h(Button, { size: 'sm', icon: 'eye', onClick: () => props.onPreview(artifact), 'aria-label': fmt(t.artifacts.previewAria, { name: artifact.name }) }, t.common.preview),
+            h(Button, { size: 'sm', icon: 'download', busy: downloadingId === artifact.id, disabled: Boolean(downloadingId) && downloadingId !== artifact.id, onClick: () => download(artifact), 'aria-label': fmt(t.artifacts.downloadAria, { name: artifact.name }) }, downloadingId === artifact.id ? t.common.downloading : t.common.download)));
+      }
+      return h('section', { className: 'lf-card lf-card-pad lf-artifacts-panel', 'aria-labelledby': 'lf-artifacts-title' },
+        h('div', { className: 'lf-section-head' },
+          h('div', null,
+            h('h3', { id: 'lf-artifacts-title' }, t.artifacts.title),
+            h('div', { className: 'lf-section-sub' }, t.artifacts.subtitle)),
+          h('span', { className: 'lf-count-text' }, String(active.length))),
+        downloadError ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert', style: { marginBottom: '10px' } },
+          h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, downloadError)) : null,
+        active.length
+          ? h('div', { className: 'lf-artifacts' },
+            finalArtifact ? h('div', { className: 'lf-artifact-group' },
+              h('div', { className: 'lf-artifact-group-title' }, h(Icon, { name: 'shield', size: 12 }), h('span', null, t.artifacts.finalBadge)),
+              row(finalArtifact, true)) : null,
+            groups.map((group) => h('div', { className: 'lf-artifact-group', key: group.key },
+              h('div', { className: 'lf-artifact-group-title' }, group.label),
+              group.items.map((artifact) => row(artifact, false)))))
+          : h('div', { className: 'lf-empty-inline' }, h(Icon, { name: 'folder', size: 22 }), h('p', null, t.artifacts.empty)));
+    }
+
+    function EventTimeline(props) {
+      const t = copy();
+      const lang = detectLang();
+      const run = props.run;
+      const [expanded, setExpanded] = useState(true);
+      const events = Array.isArray(run.events) ? run.events : [];
+      const recent = events.slice(-20).reverse();
+      const nodeTitles = useMemo(() => {
+        const map = new Map();
+        ((run.workflow && run.workflow.nodes) || []).forEach((def) => map.set(def.id, def.title || def.id));
+        return map;
+      }, [run.workflow]);
+      return h('section', { className: 'lf-card lf-card-pad lf-timeline', 'aria-labelledby': 'lf-timeline-title' },
+        h('div', { className: 'lf-section-head lf-timeline-head' },
+          h('div', null,
+            h('h3', { id: 'lf-timeline-title' }, t.timeline.title),
+            h('div', { className: 'lf-section-sub' }, fmt(t.timeline.count, { n: events.length }))),
+          h('button', {
+            type: 'button', className: 'lf-link-btn lf-inline-icon-btn', 'aria-expanded': expanded, 'aria-controls': 'lf-timeline-body',
+            onClick: () => setExpanded((value) => !value), 'aria-label': expanded ? t.timeline.collapse : t.timeline.expand,
+          }, h('span', null, expanded ? t.common.collapse : t.common.expand), h(Icon, { name: expanded ? 'chevronDown' : 'chevronRight', size: 14 }))),
+        !expanded ? null : (recent.length
+          ? h('div', { id: 'lf-timeline-body' },
+            events.length > recent.length ? h('div', { className: 'lf-hint lf-timeline-limit' }, fmt(t.timeline.showing, { n: recent.length, total: events.length })) : null,
+            h('ol', { className: 'lf-timeline-list' }, recent.map((event, index) => {
+              const meta = eventMeta(event.type);
+              const nodeTitle = event.nodeId ? nodeTitles.get(event.nodeId) : null;
+              return h('li', { className: 'lf-event', key: event.seq !== undefined ? event.seq : index },
+                h('time', { className: 'lf-event-time', dateTime: event.at || undefined }, clockTime(event.at, lang)),
+                h('span', { className: 'lf-event-icon lf-fg-' + meta[1] }, h(Icon, { name: meta[0], size: 15 })),
+                h('div', { className: 'lf-event-body' },
+                  h('div', { className: 'lf-event-kind' }, eventLabel(event.type, t), nodeTitle ? h('span', { className: 'lf-event-node' }, ' · ' + nodeTitle) : null),
+                  h('div', { className: 'lf-event-message' }, event.message || '—')));
+            })))
+          : h('div', { id: 'lf-timeline-body', className: 'lf-empty-inline lf-empty-inline-small' }, h(Icon, { name: 'history', size: 21 }), h('p', null, t.timeline.empty))));
+    }
+
+    function runProgress(run) {
+      const defs = (run && run.workflow && run.workflow.nodes) || [];
+      let done = 0;
+      defs.forEach((def) => {
+        const node = run.nodes && run.nodes[def.id];
+        if (node && TERMINAL_STATUSES[node.status]) done += 1;
+      });
+      return { done: done, total: defs.length, percent: defs.length ? Math.round((done / defs.length) * 100) : 0 };
+    }
+    function summaryProgress(summary) {
+      if (!summary || !summary.progress || typeof summary.progress !== 'object') return { done: 0, total: 0 };
+      const done = Number(summary.progress.done) || 0;
+      const total = Number(summary.progress.total) || 0;
+      return { done: done, total: total };
+    }
+
+    function RunDetail(props) {
+      const t = copy();
+      const lang = detectLang();
+      const run = props.run;
+      const [busyOp, setBusyOp] = useState('');
+      const [actionError, setActionError] = useState('');
+      const [confirmDelete, setConfirmDelete] = useState(false);
+      const [previewArtifact, setPreviewArtifact] = useState(null);
+      const gates = pendingGateNodes(run);
+      const progress = runProgress(run);
+      const isTerminal = Boolean(TERMINAL_STATUSES[run.status]);
+      const defs = (run.workflow && run.workflow.nodes) || [];
+      const selectedDef = defs.find((def) => def.id === props.selectedNodeId) || null;
+      const selectedNode = selectedDef && run.nodes ? run.nodes[selectedDef.id] : null;
+      const started = run.startedAt ? new Date(run.startedAt).getTime() : NaN;
+      const ended = run.endedAt ? new Date(run.endedAt).getTime() : (isTerminal ? new Date(run.updatedAt || run.startedAt || 0).getTime() : Date.now());
+      const elapsed = Number.isFinite(started) && Number.isFinite(ended) && ended >= started ? ended - started : null;
+      const providers = [];
+      defs.forEach((def) => {
+        const node = run.nodes && run.nodes[def.id];
+        const id = (node && node.provider) || def.provider;
+        if (id && id !== 'auto' && !providers.includes(id)) providers.push(id);
+      });
+      if (!providers.length) providers.push('auto');
+
+      async function operate(op) {
+        if (busyOp) return;
+        setBusyOp(op);
+        setActionError('');
+        try {
+          await props.onControl(run.id, op);
+          setConfirmDelete(false);
+        } catch (err) {
+          setActionError(err && err.message ? err.message : String(err));
+        } finally {
+          setBusyOp('');
+        }
+      }
+      async function remove() {
+        if (busyOp) return;
+        setBusyOp('delete');
+        setActionError('');
+        try {
+          await props.onDeleteRun(run.id);
+        } catch (err) {
+          setActionError(err && err.message ? err.message : String(err));
+          setBusyOp('');
+        }
+      }
+      let controlButtons = [];
+      if (run.status === 'running' || run.status === 'waiting_approval') {
+        controlButtons.push(h(Button, { key: 'pause', icon: 'pause', busy: busyOp === 'pause', disabled: Boolean(busyOp), onClick: () => operate('pause') }, t.desk.pause));
+      }
+      if (run.status === 'paused') {
+        controlButtons.push(h(Button, { key: 'resume', variant: gates.length ? 'secondary' : 'primary', icon: 'play', busy: busyOp === 'resume', disabled: Boolean(busyOp), onClick: () => operate('resume') }, t.desk.resume));
+      }
+      if (!isTerminal) {
+        controlButtons.push(h(Button, { key: 'cancel', variant: 'ghost', className: 'lf-btn-quiet-danger', icon: 'square', busy: busyOp === 'cancel', disabled: Boolean(busyOp), onClick: () => operate('cancel') }, t.desk.cancelRun));
+      }
+      if (run.status === 'failed' || run.status === 'cancelled') {
+        controlButtons.push(h(Button, { key: 'retry', variant: 'primary', icon: 'refresh', busy: busyOp === 'retry', disabled: Boolean(busyOp), onClick: () => operate('retry') }, t.desk.retryRun));
+      }
+      if (isTerminal && !confirmDelete) {
+        controlButtons.push(h(Button, { key: 'delete', variant: 'ghost', className: 'lf-btn-quiet-danger', icon: 'trash', disabled: Boolean(busyOp), onClick: () => { setConfirmDelete(true); setActionError(''); } }, t.desk.deleteRun));
+      }
+
+      return h('div', { className: 'lf-detail' },
+        h('section', { className: 'lf-card lf-run-head', 'aria-labelledby': 'lf-run-title' },
+          h('div', { className: 'lf-run-head-top' },
+            h('div', { className: 'lf-run-heading' },
+              h('div', { className: 'lf-eyebrow' }, h(Icon, { name: 'loop', size: 13 }), t.desk.runEyebrow),
+              h('div', { className: 'lf-run-title-row' },
+                h('h2', { id: 'lf-run-title' }, run.title || t.desk.runEyebrow),
+                h(StatusPill, { status: run.status }))),
+            h('div', { className: 'lf-run-actions', role: 'group', 'aria-label': t.desk.runEyebrow + ' — ' + t.runs.colActions }, controlButtons)),
+          gates.length ? h('div', { className: 'lf-gate-alert', role: 'status' },
+            h(Icon, { name: 'lock', size: 16 }), h('strong', null, fmt(t.desk.gateSummary, { n: gates.length }))) : null,
+          actionError ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
+            h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, actionError)) : null,
+          confirmDelete ? h('div', { className: 'lf-confirm', role: 'alertdialog', 'aria-labelledby': 'lf-confirm-title' },
+            h('div', { className: 'lf-confirm-icon' }, h(Icon, { name: 'trash', size: 18 })),
+            h('div', { className: 'lf-confirm-text' },
+              h('strong', { id: 'lf-confirm-title' }, t.desk.confirmDeleteTitle),
+              h('p', null, fmt(t.desk.confirmDeleteDesc, { id: run.id }))),
+            h('div', { className: 'lf-confirm-actions' },
+              h(Button, { size: 'sm', disabled: Boolean(busyOp), onClick: () => setConfirmDelete(false) }, t.common.cancel),
+              h(Button, { size: 'sm', variant: 'danger-solid', icon: 'trash', busy: busyOp === 'delete', disabled: Boolean(busyOp), onClick: remove }, t.desk.confirmDeleteOk))) : null,
+          h('div', { className: 'lf-goal' },
+            h('div', { className: 'lf-kv-label' }, t.desk.runGoal),
+            h('div', { className: 'lf-goal-text' }, run.goal || '—')),
+          h('div', { className: 'lf-meta-grid' },
+            meta(t.desk.metaWorkspace, h('code', { className: 'lf-path', title: run.workspace || '' }, run.workspace || '—')),
+            meta(t.desk.metaExecutor, providers.map((id) => providerLabel(id, t)).join(' · ')),
+            meta(t.desk.metaTemplate, templateLabel(run.template || (run.plan && run.plan.template), t)),
+            meta(t.desk.metaStarted, localDate(run.startedAt || run.createdAt, lang, true)),
+            meta(t.desk.metaDuration, isTerminal ? (elapsed !== null ? formatDuration(elapsed) : '—') : (elapsed !== null ? formatDuration(elapsed) + ' · ' + t.desk.runningElapsed : t.desk.runningElapsed)),
+            meta(t.desk.metaUpdated, localDate(run.updatedAt, lang, true))),
+          h('div', { className: 'lf-progress-row' },
+            h('div', {
+              className: 'lf-progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': progress.total || 0,
+              'aria-valuenow': progress.done, 'aria-label': fmt(t.desk.progressAria, { done: progress.done, total: progress.total }),
+            }, h('div', { className: 'lf-progress-bar', style: { width: Math.max(0, Math.min(100, progress.percent)) + '%' } })),
+            h('div', { className: 'lf-progress-text' },
+              h('span', null, progress.done + ' / ' + progress.total),
+              h('span', { className: 'lf-progress-dot' }, '·'),
+              h('span', null, progress.percent + '%')))),
+        gates.map((gateDef) => h(ApprovalCard, {
+          key: run.id + ':' + gateDef.id, run: run, gateDef: gateDef, onApprove: props.onApprove, onReject: props.onReject,
+        })),
+        h('div', { className: 'lf-detail-grid' },
+          h('div', { className: 'lf-col' },
+            h(DagBoard, { run: run, selectedNodeId: props.selectedNodeId, onSelectNode: props.onSelectNode }),
+            h(NodePanel, { run: run, def: selectedDef, node: selectedNode, onPreview: setPreviewArtifact })),
+          h('div', { className: 'lf-col' },
+            h(ArtifactPanel, { run: run, onReadArtifact: props.onReadArtifact, onPreview: setPreviewArtifact }),
+            h(EventTimeline, { run: run }))),
+        previewArtifact ? h(ArtifactPreviewModal, {
+          key: previewArtifact.id, runId: run.id, artifact: previewArtifact, onReadArtifact: props.onReadArtifact,
+          onClose: () => setPreviewArtifact(null),
+        }) : null);
+
+      function meta(label, value) {
+        return h('div', { className: 'lf-meta' }, h('div', { className: 'lf-kv-label' }, label), h('div', { className: 'lf-meta-value' }, value));
+      }
+    }
+
+    function SavedPlans(props) {
+      const t = copy();
+      const lang = detectLang();
+      const plans = props.plans || [];
+      const [busyId, setBusyId] = useState('');
+      const [confirmId, setConfirmId] = useState(null);
+      const [error, setError] = useState('');
+      if (!plans.length) return null;
+      async function start(plan) {
+        if (busyId) return;
+        setBusyId(plan.id);
+        setError('');
+        try {
+          await props.onStart(plan.id);
+        } catch (err) {
+          setError(err && err.message ? err.message : String(err));
+        } finally {
+          setBusyId('');
+        }
+      }
+      async function remove(plan) {
+        if (busyId) return;
+        setBusyId(plan.id);
+        setError('');
+        try {
+          await props.onDelete(plan.id);
+          setConfirmId(null);
+        } catch (err) {
+          setError(err && err.message ? err.message : String(err));
+        } finally {
+          setBusyId('');
+        }
+      }
+      return h('section', { className: 'lf-card lf-saved', 'aria-labelledby': 'lf-saved-title' },
+        h('div', { className: 'lf-saved-head' },
+          h('div', { className: 'lf-saved-heading' },
+            h('h2', { id: 'lf-saved-title' }, t.desk.savedTitle),
+            h('span', { className: 'lf-section-sub' }, fmt(t.desk.savedCount, { n: plans.length })))),
+        error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
+          h(Icon, { name: 'alert', size: 15 }), h('span', { className: 'lf-grow' }, error)) : null,
+        h('div', { className: 'lf-saved-list' }, plans.map((plan) => {
+          const confirming = confirmId === plan.id;
+          const busy = busyId === plan.id;
+          const meta = [
+            templateLabel(plan.template, t),
+            fmt(t.desk.savedNodes, { n: plan.nodeCount || 0 }),
+            fmt(t.desk.savedSavedAt, { time: shortDate(plan.createdAt, lang) }),
+          ];
+          return h('div', { className: 'lf-saved-item', key: plan.id },
+            h('div', { className: 'lf-saved-main' },
+              h('div', { className: 'lf-saved-name' }, plan.title || plan.goal || plan.id),
+              h('div', { className: 'lf-saved-meta' },
+                meta.join(' · '),
+                plan.workspace ? h('span', { className: 'lf-saved-path', title: plan.workspace }, ' · ' + clampText(plan.workspace, 52)) : null)),
+            confirming
+              ? h('div', { className: 'lf-saved-actions' },
+                h('span', { className: 'lf-saved-confirm' }, t.desk.savedConfirm),
+                h(Button, { size: 'sm', variant: 'danger-solid', busy: busy, disabled: Boolean(busyId), onClick: () => remove(plan) }, t.desk.savedConfirmOk),
+                h(Button, { size: 'sm', variant: 'ghost', disabled: Boolean(busyId), onClick: () => setConfirmId(null) }, t.common.cancel))
+              : h('div', { className: 'lf-saved-actions' },
+                h(Button, { size: 'sm', variant: 'primary', icon: 'play', busy: busy, disabled: Boolean(busyId), onClick: () => start(plan) }, t.desk.savedStart),
+                h(Button, { size: 'sm', variant: 'ghost', icon: 'trash', disabled: Boolean(busyId), onClick: () => { setError(''); setConfirmId(plan.id); } }, t.desk.savedDelete)));
+        })));
+    }
+
+    function OrchestrationPage(props) {
+      const t = copy();
+      const lang = detectLang();
+      const data = props.data;
+      const selectedRun = props.selectedRun;
+      const [selectedNodeId, setSelectedNodeId] = useState(null);
+      const lastRunIdRef = useRef(null);
+      const runs = useMemo(() => {
+        return (data.runs || []).slice().sort((a, b) => {
+          const ta = new Date(a.updatedAt || a.createdAt || 0).getTime();
+          const tb = new Date(b.updatedAt || b.createdAt || 0).getTime();
+          return tb - ta;
+        });
+      }, [data.runs]);
+      const pendingByRun = useMemo(() => {
+        const map = new Map();
+        (data.pendingGates || []).forEach((gate) => {
+          if (!gate || !gate.runId) return;
+          map.set(gate.runId, (map.get(gate.runId) || 0) + 1);
+        });
+        return map;
+      }, [data.pendingGates]);
+      const savedPlans = useMemo(() => {
+        const launched = new Set((data.runs || []).map((run) => run.planId).filter(Boolean));
+        return (data.plans || []).filter((plan) => plan && plan.id && !launched.has(plan.id))
+          .slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      }, [data.plans, data.runs]);
+      useEffect(() => {
+        if (!selectedRun) {
+          lastRunIdRef.current = null;
+          setSelectedNodeId(null);
+          return;
+        }
+        const defs = (selectedRun.workflow && selectedRun.workflow.nodes) || [];
+        const runChanged = lastRunIdRef.current !== selectedRun.id;
+        lastRunIdRef.current = selectedRun.id;
+        if (!runChanged && selectedNodeId && defs.some((def) => def.id === selectedNodeId)) return;
+        const pending = pendingGateNodes(selectedRun);
+        setSelectedNodeId(pending.length ? pending[0].id : (defs[0] ? defs[0].id : null));
+      }, [selectedRun]);
+
+      const saved = savedPlans.length ? h(SavedPlans, {
+        plans: savedPlans, onStart: props.onStartExisting, onDelete: props.onDeletePlan,
+      }) : null;
+      if (!runs.length) {
+        return h('div', { className: 'lf-desk-empty' }, saved, h(EmptyDesk, { onCreate: props.onOpenCreate }));
+      }
+
+      const queue = h('aside', { className: 'lf-card lf-queue', 'aria-labelledby': 'lf-queue-title' },
+        h('div', { className: 'lf-queue-head' },
+          h('h2', { id: 'lf-queue-title' }, t.desk.queueTitle),
+          h('span', { className: 'lf-section-sub' }, fmt(t.desk.queueCount, { n: runs.length }))),
+        h('div', { className: 'lf-queue-list' }, runs.map((summary) => {
+          const selected = summary.id === props.selectedRunId;
+          const progress = summaryProgress(summary);
+          const pendingCount = pendingByRun.get(summary.id) || (summary.pendingGates && summary.pendingGates.length) || 0;
+          const tone = statusTone(summary.status);
+          const percent = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+          return h('button', {
+            key: summary.id, type: 'button', className: 'lf-queue-item' + (selected ? ' is-selected' : ''), onClick: () => props.onSelectRun(summary.id),
+            'aria-pressed': selected, 'aria-current': selected ? 'true' : undefined,
+          },
+            h('span', { className: 'lf-run-dot lf-dot-' + tone, 'aria-hidden': 'true' }),
+            h('span', { className: 'lf-queue-main' },
+              h('span', { className: 'lf-queue-title' }, summary.title || summary.goal || summary.id),
+              h('span', { className: 'lf-queue-meta' },
+                h('span', { className: 'lf-fg-' + tone }, statusLabel(summary.status, t)),
+                h('span', { className: 'lf-sep', 'aria-hidden': 'true' }, '·'),
+                h('span', { className: 'lf-mono' }, progress.done + '/' + progress.total),
+                h('span', { className: 'lf-sep', 'aria-hidden': 'true' }, '·'),
+                h('time', { dateTime: summary.updatedAt || undefined, title: localDate(summary.updatedAt, lang, true) }, shortDate(summary.updatedAt, lang))),
+              h('span', { className: 'lf-queue-progress', 'aria-hidden': 'true' }, h('span', { className: 'lf-queue-progress-bar', style: { width: Math.max(0, Math.min(100, percent)) + '%' } })),
+              pendingCount ? h('span', { className: 'lf-queue-pending' }, h(Icon, { name: 'lock', size: 11 }), h('span', null, t.desk.pending + (pendingCount > 1 ? ' ×' + pendingCount : ''))) : null));
+        })),
+        h('div', { className: 'lf-queue-foot' }, h(Icon, { name: 'refresh', size: 12 }), h('span', null, t.desk.queueHint)));
+
+      let detail;
+      if (selectedRun) {
+        detail = h(RunDetail, {
+          key: selectedRun.id,
+          run: selectedRun, selectedNodeId: selectedNodeId, onSelectNode: setSelectedNodeId,
+          onControl: props.onControl, onDeleteRun: props.onDeleteRun, onApprove: props.onApprove, onReject: props.onReject,
+          onReadArtifact: props.onReadArtifact,
+        });
+      } else if (props.selectedRunId && props.detailLoading) {
+        detail = h('div', { className: 'lf-detail' },
+          h('div', { className: 'lf-card lf-card-pad lf-detail-loading', role: 'status' },
+            h(Spinner, { size: 22 }), h('span', null, t.desk.loadingDetail),
+            h('div', { className: 'lf-skeleton lf-skeleton-line' }), h('div', { className: 'lf-skeleton lf-skeleton-line lf-skeleton-short' })));
+      } else if (props.selectedRunId) {
+        detail = h('div', { className: 'lf-detail' },
+          h('div', { className: 'lf-card lf-state lf-state-compact', role: 'alert' },
+            h('div', { className: 'lf-state-icon lf-state-icon-error' }, h(Icon, { name: 'alert', size: 24 })),
+            h('h3', null, t.errors.detailUnavailable), h('p', null, t.errors.detailUnavailableHint),
+            h(Button, { icon: 'refresh', onClick: props.onRefresh }, t.common.retry)));
+      } else {
+        detail = h('div', { className: 'lf-detail' },
+          h('div', { className: 'lf-card lf-state lf-state-compact' },
+            h('div', { className: 'lf-state-icon' }, h(Icon, { name: 'list', size: 24 })),
+            h('p', null, t.desk.selectHint)));
+      }
+      return h(React.Fragment, null, saved, h('div', { className: 'lf-desk' }, queue, detail));
+    }
+
+    function RunsTable(props) {
+      const t = copy();
+      const lang = detectLang();
+      const data = props.data;
+      const [confirmId, setConfirmId] = useState(null);
+      const [busyId, setBusyId] = useState('');
+      const [error, setError] = useState('');
+      const runs = useMemo(() => (data.runs || []).slice().sort((a, b) => {
+        return new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime();
+      }), [data.runs]);
+      const pendingByRun = useMemo(() => {
+        const map = new Map();
+        (data.pendingGates || []).forEach((gate) => {
+          if (gate && gate.runId) map.set(gate.runId, (map.get(gate.runId) || 0) + 1);
+        });
+        return map;
+      }, [data.pendingGates]);
+      async function remove(run) {
+        if (busyId) return;
+        setBusyId(run.id);
+        setError('');
+        try {
+          await props.onDeleteRun(run.id);
+          setConfirmId(null);
+        } catch (err) {
+          setError(err && err.message ? err.message : String(err));
+        } finally {
+          setBusyId('');
+        }
+      }
+      function durationOf(run) {
+        const start = run.startedAt ? new Date(run.startedAt).getTime() : NaN;
+        if (!Number.isFinite(start)) return '—';
+        const terminal = Boolean(TERMINAL_STATUSES[run.status]);
+        const end = terminal ? new Date(run.endedAt || run.updatedAt || start).getTime() : new Date(data.serverTime || Date.now()).getTime();
+        if (!Number.isFinite(end) || end < start) return '—';
+        return formatDuration(end - start);
+      }
+      if (!runs.length) {
+        return h('section', { className: 'lf-card lf-state', 'aria-labelledby': 'lf-runs-empty-title' },
+          h('div', { className: 'lf-state-icon' }, h(Icon, { name: 'history', size: 27 })),
+          h('h2', { id: 'lf-runs-empty-title' }, t.runs.emptyTitle),
+          h('p', null, t.runs.emptyDesc),
+          h(Button, { variant: 'primary', icon: 'plus', onClick: props.onCreate }, t.runs.create));
+      }
+      const pendingCount = (run) => pendingByRun.get(run.id) || (run.pendingGates && run.pendingGates.length) || 0;
+      return h('section', { className: 'lf-card lf-runs', 'aria-labelledby': 'lf-runs-title' },
+        h('div', { className: 'lf-section-head' },
+          h('div', null,
+            h('h2', { id: 'lf-runs-title' }, t.runs.title),
+            h('div', { className: 'lf-section-sub' }, fmt(t.runs.subtitle, { n: runs.length })))),
+        error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert', style: { marginBottom: '10px' } },
+          h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, error),
+          h('button', { type: 'button', className: 'lf-link-btn', onClick: () => setError('') }, t.common.close)) : null,
+        h('div', { className: 'lf-table-wrap' },
+          h('table', { className: 'lf-table' },
+            h('caption', { className: 'lf-sr-only' }, t.runs.title),
+            h('thead', null, h('tr', null,
+              h('th', { scope: 'col' }, t.runs.colTitle),
+              h('th', { scope: 'col' }, t.runs.colStatus),
+              h('th', { scope: 'col' }, t.runs.colProgress),
+              h('th', { scope: 'col' }, t.runs.colProvider),
+              h('th', { scope: 'col' }, t.runs.colUpdated),
+              h('th', { scope: 'col' }, t.runs.colDuration),
+              h('th', { scope: 'col' }, t.runs.colArtifacts),
+              h('th', { scope: 'col' }, t.runs.colActions))),
+            h('tbody', null, runs.map((run) => {
+              const progress = summaryProgress(run);
+              const percent = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+              const providers = Array.isArray(run.providers) ? run.providers : [];
+              const terminal = Boolean(TERMINAL_STATUSES[run.status]);
+              const needsReview = pendingCount(run) > 0;
+              const confirming = confirmId === run.id;
+              const artifactCount = Number.isFinite(Number(run.artifactCount)) ? Number(run.artifactCount) : null;
+              const title = run.title || run.goal || run.id;
+              const row = h('tr', { key: run.id, className: confirming ? 'lf-row-confirming' : '' },
+                h('td', { className: 'lf-col-title' },
+                  h('button', { type: 'button', className: 'lf-run-link', onClick: () => props.onOpen(run.id), 'aria-label': fmt(t.runs.openAria, { title: title }) }, title),
+                  needsReview ? h('div', { className: 'lf-row-pending' }, h(Icon, { name: 'lock', size: 11 }), h('span', null, t.runs.pending)) : null),
+                h('td', null, h(StatusPill, { status: run.status, small: true })),
+                h('td', null,
+                  h('div', { className: 'lf-table-progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': progress.total || 0, 'aria-valuenow': progress.done, 'aria-label': fmt(t.runs.progressAria, { done: progress.done, total: progress.total }) },
+                    h('span', { className: 'lf-table-progress-text' }, progress.done + ' / ' + progress.total),
+                    h('span', { className: 'lf-progress lf-progress-mini' }, h('span', { className: 'lf-progress-bar', style: { width: Math.max(0, Math.min(100, percent)) + '%' } })))),
+                h('td', null, providers.length
+                  ? h('div', { className: 'lf-provider-chips' }, providers.map((id) => h('span', { className: 'lf-provider-chip', key: id }, providerLabel(id, t))))
+                  : '—'),
+                h('td', { className: 'lf-nowrap' }, h('time', { dateTime: run.updatedAt || undefined, title: localDate(run.updatedAt, lang, true) }, shortDate(run.updatedAt, lang))),
+                h('td', { className: 'lf-nowrap' }, durationOf(run)),
+                h('td', null, artifactCount === null ? '—' : String(artifactCount)),
+                h('td', null, h('div', { className: 'lf-row-actions' },
+                  h(Button, { size: 'sm', icon: 'arrowRight', onClick: () => props.onOpen(run.id), 'aria-label': fmt(t.runs.openAria, { title: title }) }, t.common.open),
+                  terminal && !confirming ? h(Button, { size: 'sm', variant: 'ghost', className: 'lf-btn-quiet-danger', icon: 'trash', disabled: Boolean(busyId), onClick: () => { setConfirmId(run.id); setError(''); }, 'aria-label': fmt(t.runs.deleteAria, { title: title }) }, t.common.delete) : null)));
+              if (!confirming) return row;
+              const confirmRow = h('tr', { key: run.id + '-confirm', className: 'lf-confirm-row' },
+                h('td', { colSpan: 8 },
+                  h('div', { className: 'lf-confirm', role: 'alertdialog', 'aria-label': t.runs.confirmTitle },
+                    h('div', { className: 'lf-confirm-icon' }, h(Icon, { name: 'trash', size: 18 })),
+                    h('div', { className: 'lf-confirm-text' },
+                      h('strong', null, t.runs.confirmTitle),
+                      h('p', null, fmt(t.runs.confirmDesc, { title: title, n: artifactCount === null ? 0 : artifactCount }))),
+                    h('div', { className: 'lf-confirm-actions' },
+                      h(Button, { size: 'sm', disabled: busyId === run.id, onClick: () => setConfirmId(null) }, t.common.cancel),
+                      h(Button, { size: 'sm', variant: 'danger-solid', icon: 'trash', busy: busyId === run.id, disabled: Boolean(busyId), onClick: () => remove(run) }, t.runs.confirmOk)))));
+              return [row, confirmRow];
+            }))))); 
+    }
+
+    function CreateRunDialog(props) {
+      const t = copy();
+      const settings = props.settings || {};
+      const [text, setText] = useState('');
+      const [title, setTitle] = useState('');
+      const [workspace, setWorkspace] = useState(props.data.suggestedWorkspace || settings.defaultWorkspace || '');
+      const [template, setTemplate] = useState('standard');
+      const [provider, setProvider] = useState(settings.defaultProvider || 'auto');
+      const [includeApproval, setIncludeApproval] = useState(true);
+      const [startNow, setStartNow] = useState(settings.autoStartPlans !== false);
+      const [fieldErrors, setFieldErrors] = useState({});
+      const [error, setError] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [createdPlanId, setCreatedPlanId] = useState(null);
+      const textareaRef = useRef(null);
+      const workspaceRef = useRef(null);
+      const titleRef = useRef(null);
+      const healthById = useMemo(() => {
+        const map = new Map();
+        (props.data.providers || []).forEach((item) => map.set(item.id, item));
+        return map;
+      }, [props.data.providers]);
+      const realAvailable = (props.data.providers || []).some((item) => item.id !== 'mock' && item.available);
+      const locked = busy || Boolean(createdPlanId);
+      const trimmedText = text.trim();
+      const goal = firstGoalLine(trimmedText, 240);
+      const selectedHealth = healthById.get(provider);
+      let providerWarning = '';
+      if (provider === 'auto' && !realAvailable) providerWarning = t.create.providerNoReal;
+      else if (provider && provider !== 'auto' && provider !== 'mock') {
+        if (selectedHealth && selectedHealth.enabled === false) providerWarning = t.create.providerCurrentDisabled;
+        else if (selectedHealth && !selectedHealth.available) providerWarning = fmt(t.create.providerCurrentUnavailable, { reason: selectedHealth.reason || t.settings.unavailable });
+        else if (!selectedHealth) providerWarning = fmt(t.create.providerCurrentUnavailable, { reason: t.settings.providerUnknown });
+      }
+      function clearFieldError(key) {
+        if (!fieldErrors[key]) return;
+        setFieldErrors((previous) => Object.assign({}, previous, { [key]: undefined }));
+      }
+      function changeProvider(value) {
+        setProvider(value);
+      }
+      function fillSample() {
+        setText(t.create.demoPrefix + t.create.sample);
+        clearFieldError('text');
+        if (textareaRef.current) textareaRef.current.focus();
+      }
+      async function submit(event) {
+        event.preventDefault();
+        if (busy) return;
+        setError('');
+        if (createdPlanId) {
+          setBusy(true);
+          try {
+            await props.onStartExisting(createdPlanId);
+            props.onClose();
+          } catch (err) {
+            setError(fmt(t.create.startFailed, { message: err && err.message ? err.message : String(err) }));
+          } finally {
+            setBusy(false);
+          }
+          return;
+        }
+        const errors = {};
+        if (!trimmedText) errors.text = t.create.requiredConversation;
+        const ws = workspace.trim();
+        if (!ws) errors.workspace = t.create.requiredWorkspace;
+        else if (!looksAbsolute(ws)) errors.workspace = t.create.workspaceAbsolute;
+        setFieldErrors(errors);
+        if (Object.keys(errors).length) {
+          if (errors.text && textareaRef.current) textareaRef.current.focus();
+          else if (errors.workspace && workspaceRef.current) workspaceRef.current.focus();
+          return;
+        }
+        setBusy(true);
+        try {
+          const payload = {
+            goal: goal, conversation: trimmedText, title: title.trim() || undefined, workspace: ws, template: template,
+            provider: provider, includeApproval: includeApproval, source: { kind: 'conversation' },
+          };
+          await props.onCreate(payload, startNow);
+          props.onClose();
+        } catch (err) {
+          const message = err && err.message ? err.message : String(err);
+          if (err && err.planId) {
+            setCreatedPlanId(err.planId);
+            setError(fmt(t.create.planSavedStartFailed, { message: message }));
+          } else {
+            setError(message);
+          }
+        } finally {
+          setBusy(false);
+        }
+      }
+      function modifyPlan() {
+        if (busy) return;
+        setCreatedPlanId(null);
+        setError('');
+      }
+      const textInvalid = Boolean(fieldErrors.text);
+      const workspaceInvalid = Boolean(fieldErrors.workspace);
+      const providerOptions = [
+        h('option', { value: 'auto', key: 'auto' }, t.create.providerAuto),
+        h('option', { value: 'mock', key: 'mock' }, t.create.providerMock),
+      ].concat(PROVIDER_IDS.map((id) => {
+        const health = healthById.get(id);
+        let status = t.settings.providerUnknown;
+        if (health) status = health.enabled === false ? t.settings.disabled : (health.available ? t.settings.available : (health.installed ? t.settings.unavailable : t.settings.notInstalled));
+        const label = (health && health.label) || t.providerNames[id] || id;
+        return h('option', { value: id, key: id }, label + ' — ' + status);
+      }));
+      return h(Modal, {
+        open: true, titleId: 'lf-create-title', onClose: props.onClose, busy: busy,
+        initialFocusSelector: '#lf-create-conversation',
+      },
+      h('div', { className: 'lf-modal-head' },
+        h('div', { className: 'lf-modal-heading' },
+          h('div', { className: 'lf-eyebrow' }, h(Icon, { name: 'message', size: 13 }), t.tabs.desk),
+          h('h2', { id: 'lf-create-title' }, t.create.title),
+          h('p', { className: 'lf-modal-sub' }, t.create.subtitle)),
+        h('button', { type: 'button', className: 'lf-btn lf-btn-ghost lf-btn-sm lf-icon-only lf-modal-close', onClick: props.onClose, disabled: busy, 'aria-label': t.create.closeAria },
+          h(Icon, { name: 'x', size: 17 }))),
+      h('form', { className: 'lf-create-form', onSubmit: submit, noValidate: true, 'aria-busy': busy || undefined },
+        h('div', { className: 'lf-modal-body' },
+          h('div', { className: 'lf-field' },
+            h('div', { className: 'lf-label-row' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-create-conversation' }, t.create.conversation),
+              h('button', { type: 'button', className: 'lf-link-btn', onClick: fillSample, disabled: locked }, t.create.fillSample)),
+            h('textarea', {
+              id: 'lf-create-conversation', ref: textareaRef, className: 'lf-textarea lf-conversation-input', value: text,
+              onChange: (event) => { setText(event.target.value); clearFieldError('text'); }, placeholder: t.create.conversationPlaceholder,
+              rows: 6, maxLength: 30000, disabled: locked, 'aria-invalid': textInvalid ? 'true' : undefined,
+              'aria-describedby': 'lf-create-conversation-hint' + (textInvalid ? ' lf-create-conversation-error' : ''),
+            }),
+            h('div', { className: 'lf-hint-row' },
+              h('span', { className: 'lf-hint', id: 'lf-create-conversation-hint' }, t.create.conversationHint),
+              h('span', { className: 'lf-char-count' }, text.length.toLocaleString() + ' / 30,000')),
+            textInvalid ? h('p', { className: 'lf-field-error', id: 'lf-create-conversation-error', role: 'alert' }, fieldErrors.text) : null,
+            goal ? h('div', { className: 'lf-goal-preview' }, h(Icon, { name: 'play', size: 12 }), h('span', null, fmt(t.create.goalPreview, { goal: goal }))) : null),
+          h('div', { className: 'lf-form-grid' },
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-create-title-input' }, t.create.titleLabel),
+              h('input', {
+                id: 'lf-create-title-input', ref: titleRef, className: 'lf-input', type: 'text', value: title, maxLength: 120,
+                placeholder: t.create.titlePlaceholder, onChange: (event) => setTitle(event.target.value), disabled: locked,
+                'aria-describedby': 'lf-create-title-hint',
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-create-title-hint' }, t.create.titleHint)),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-create-workspace' }, t.create.workspaceLabel),
+              h('input', {
+                id: 'lf-create-workspace', ref: workspaceRef, className: 'lf-input lf-mono', type: 'text', value: workspace,
+                placeholder: t.create.workspacePlaceholder, onChange: (event) => { setWorkspace(event.target.value); clearFieldError('workspace'); },
+                disabled: locked, spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off', 'aria-invalid': workspaceInvalid ? 'true' : undefined,
+                'aria-describedby': 'lf-create-workspace-hint' + (workspaceInvalid ? ' lf-create-workspace-error' : ''),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-create-workspace-hint' }, t.create.workspaceHint),
+              workspaceInvalid ? h('p', { className: 'lf-field-error', id: 'lf-create-workspace-error', role: 'alert' }, fieldErrors.workspace) : null)),
+          h('fieldset', { className: 'lf-field lf-fieldset' },
+            h('legend', { className: 'lf-label' }, t.create.template),
+            h('div', { className: 'lf-radio-group' },
+              [['standard', t.create.templateStandard, t.create.templateStandardDesc], ['quick', t.create.templateQuick, t.create.templateQuickDesc]].map((item) => h('label', { className: 'lf-radio-card', key: item[0] },
+                h('input', { type: 'radio', name: 'lf-create-template', value: item[0], checked: template === item[0], onChange: () => setTemplate(item[0]), disabled: locked }),
+                h('span', null, h('span', { className: 'lf-radio-title' }, item[1]), h('span', { className: 'lf-radio-desc' }, item[2])))))),
+          h('div', { className: 'lf-field' },
+            h('label', { className: 'lf-label', htmlFor: 'lf-create-provider' }, t.create.provider),
+            h('select', { id: 'lf-create-provider', className: 'lf-select', value: provider, onChange: (event) => changeProvider(event.target.value), disabled: locked, 'aria-describedby': 'lf-create-provider-hint' }, providerOptions),
+            h('span', { className: 'lf-hint', id: 'lf-create-provider-hint' }, t.create.providerHint),
+            providerWarning ? h('div', { className: 'lf-banner lf-banner-warn', role: 'note' }, h(Icon, { name: 'alert', size: 15 }), h('span', { className: 'lf-grow' }, providerWarning)) : null,
+            !realAvailable && provider !== 'auto' ? h('div', { className: 'lf-banner lf-banner-info', role: 'note' }, h(Icon, { name: 'info', size: 15 }), h('span', { className: 'lf-grow' }, t.create.providerNoReal)) : null),
+          h('div', { className: 'lf-check-list' },
+            h('label', { className: 'lf-check', htmlFor: 'lf-create-approval' },
+              h('input', { id: 'lf-create-approval', type: 'checkbox', checked: includeApproval, disabled: locked, onChange: (event) => setIncludeApproval(event.target.checked) }),
+              h('span', null, h('strong', null, t.create.approvalCheck), h('span', { className: 'lf-check-desc' }, t.create.approvalDesc))),
+            h('label', { className: 'lf-check', htmlFor: 'lf-create-start' },
+              h('input', { id: 'lf-create-start', type: 'checkbox', checked: startNow, disabled: locked, onChange: (event) => setStartNow(event.target.checked) }),
+              h('span', null, h('strong', null, t.create.startCheck), h('span', { className: 'lf-check-desc' }, t.create.startDesc)))),
+          error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
+            h(Icon, { name: 'alert', size: 17 }),
+            h('div', { className: 'lf-grow' },
+              h('div', null, error),
+              createdPlanId ? h('div', { className: 'lf-error-sub' }, t.create.planSavedRetryHint) : null)) : null),
+        h('div', { className: 'lf-modal-foot lf-create-foot' },
+          busy ? h('span', { className: 'lf-foot-note' }, h(Spinner, { size: 13 }), t.create.busyNote) : h('span', { className: 'lf-foot-note' }),
+          h('div', { className: 'lf-create-actions' },
+            h(Button, { disabled: busy, onClick: props.onClose }, t.common.cancel),
+            createdPlanId ? h(Button, { variant: 'ghost', disabled: busy, onClick: modifyPlan }, t.create.modifyPlan) : null,
+            h(Button, { type: 'submit', variant: 'primary', icon: createdPlanId ? 'play' : 'plus', busy: busy, disabled: Boolean(busy) },
+              createdPlanId ? t.create.retryStart : (startNow ? t.create.submitStart : t.create.submitOnly))))));
+    }
+
+    function SettingsPanel(props) {
+      const t = copy();
+      const draft = props.draft;
+      const data = props.data;
+      const [saving, setSaving] = useState(false);
+      const [saveError, setSaveError] = useState('');
+      const [detecting, setDetecting] = useState(false);
+      const [detectError, setDetectError] = useState('');
+      const [showErrors, setShowErrors] = useState(false);
+      if (!draft) {
+        return h('div', { className: 'lf-card lf-detail-loading', role: 'status' }, h(Spinner, { size: 20 }), h('span', null, t.common.loading));
+      }
+      const providerCfg = draft.providers || {};
+      const healthById = new Map((data.providers || []).map((item) => [item.id, item]));
+      const permissionOptions = (data.settings && data.settings.providerPermissionOptions) || draft.providerPermissionOptions || {};
+      function update(next) {
+        props.onChange(next);
+        if (saveError) setSaveError('');
+      }
+      function setField(key, value) {
+        update(Object.assign({}, draft, { [key]: value }));
+      }
+      function setProvider(id, key, value) {
+        const current = providerCfg[id] || {};
+        const providers = Object.assign({}, providerCfg, { [id]: Object.assign({}, current, { [key]: value }) });
+        update(Object.assign({}, draft, { providers: providers }));
+      }
+      function numberInput(key) {
+        const value = draft[key];
+        return Number.isFinite(value) ? value : '';
+      }
+      function validate() {
+        const errors = {};
+        function range(key, label, min, max) {
+          const value = draft[key];
+          if (!Number.isInteger(value) || value < min || value > max) errors[key] = fmt(t.settings.invalidInt, { label: label, min: min, max: max });
+        }
+        range('maxParallel', t.settings.maxParallel, 1, 8);
+        range('nodeTimeoutSec', t.settings.nodeTimeout, 10, 7200);
+        range('maxAttempts', t.settings.maxAttempts, 1, 5);
+        range('mockDelayMs', t.settings.mockDelay, 0, 10000);
+        const dp = draft.defaultProvider;
+        if (dp && dp !== 'auto' && dp !== 'mock' && providerCfg[dp] && providerCfg[dp].enabled === false) {
+          errors.defaultProvider = t.settings.disabledDefault;
+        }
+        if (draft.defaultWorkspace && !looksAbsolute(String(draft.defaultWorkspace).trim())) {
+          errors.defaultWorkspace = t.settings.invalidWorkspace;
+        }
+        return errors;
+      }
+      const errors = validate();
+      const visibleErrors = showErrors ? errors : {};
+      async function save() {
+        if (saving) return;
+        setShowErrors(true);
+        setSaveError('');
+        if (Object.keys(validate()).length) {
+          setSaveError(t.settings.fixErrors);
+          return;
+        }
+        setSaving(true);
+        try {
+          await props.onSave(draft);
+          setShowErrors(false);
+        } catch (err) {
+          setSaveError(fmt(t.settings.saveFailed, { message: err && err.message ? err.message : String(err) }));
+        } finally {
+          setSaving(false);
+        }
+      }
+      function discard() {
+        if (saving) return;
+        props.onChange(clone(data.settings));
+        setShowErrors(false);
+        setSaveError('');
+        setDetectError('');
+      }
+      async function detect() {
+        if (detecting) return;
+        setDetecting(true);
+        setDetectError('');
+        try {
+          await props.onDetect();
+        } catch (err) {
+          setDetectError(fmt(t.settings.detectFailed, { message: err && err.message ? err.message : String(err) }));
+        } finally {
+          setDetecting(false);
+        }
+      }
+      function errorText(key) {
+        return visibleErrors[key] ? h('p', { className: 'lf-field-error', id: 'lf-set-' + key + '-error', role: 'alert' }, visibleErrors[key]) : null;
+      }
+      function describedBy(key, hintId, errorId) {
+        return hintId + (visibleErrors[key] ? ' ' + errorId : '');
+      }
+      const savebar = h('div', { className: 'lf-savebar' },
+        h('div', { className: 'lf-save-status' + (props.dirty ? ' is-dirty' : ''), role: 'status' },
+          h(Icon, { name: props.dirty ? 'clock' : 'check', size: 15 }),
+          h('span', null, props.dirty ? t.settings.dirty : t.settings.saved)),
+        h('div', { className: 'lf-save-actions' },
+          h(Button, { icon: 'refresh', disabled: !props.dirty || saving, onClick: discard }, t.common.discard),
+          h(Button, { variant: 'primary', icon: 'check', busy: saving, disabled: !props.dirty, onClick: save }, saving ? t.common.saving : t.common.save)));
+
+      return h('div', { className: 'lf-settings' },
+        h('div', { className: 'lf-settings-intro' },
+          h('h2', null, t.settings.title),
+          h('p', null, t.settings.subtitle)),
+        h('section', { className: 'lf-card lf-settings-section', 'aria-labelledby': 'lf-set-policy-title' },
+          h('div', { className: 'lf-section-head' },
+            h('div', null,
+              h('h3', { id: 'lf-set-policy-title' }, t.settings.policyTitle),
+              h('div', { className: 'lf-section-sub' }, t.settings.policyDesc))),
+          h('div', { className: 'lf-settings-grid' },
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-default-provider' }, t.settings.defaultProvider),
+              h('select', {
+                id: 'lf-set-default-provider', className: 'lf-select', value: draft.defaultProvider || 'auto',
+                onChange: (event) => setField('defaultProvider', event.target.value), disabled: saving,
+                'aria-invalid': visibleErrors.defaultProvider ? 'true' : undefined,
+                'aria-describedby': describedBy('defaultProvider', 'lf-set-default-provider-hint', 'lf-set-defaultProvider-error'),
+              },
+                h('option', { value: 'auto' }, t.providerNames.auto),
+                h('option', { value: 'mock' }, t.providerNames.mock),
+                PROVIDER_IDS.map((id) => {
+                  const config = providerCfg[id] || {};
+                  return h('option', { value: id, key: id }, config.label || t.providerNames[id] || id);
+                })),
+              h('span', { className: 'lf-hint', id: 'lf-set-default-provider-hint' }, t.settings.defaultProviderHint),
+              errorText('defaultProvider')),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-max-parallel' }, t.settings.maxParallel),
+              h('input', {
+                id: 'lf-set-max-parallel', className: 'lf-input', type: 'number', min: 1, max: 8, step: 1, inputMode: 'numeric',
+                value: numberInput('maxParallel'), onChange: (event) => setField('maxParallel', event.target.value === '' ? NaN : Number(event.target.value)),
+                disabled: saving, 'aria-invalid': visibleErrors.maxParallel ? 'true' : undefined,
+                'aria-describedby': describedBy('maxParallel', 'lf-set-max-parallel-hint', 'lf-set-maxParallel-error'),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-set-max-parallel-hint' }, t.settings.maxParallelHint),
+              errorText('maxParallel')),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-node-timeout' }, t.settings.nodeTimeout),
+              h('input', {
+                id: 'lf-set-node-timeout', className: 'lf-input', type: 'number', min: 10, max: 7200, step: 1, inputMode: 'numeric',
+                value: numberInput('nodeTimeoutSec'), onChange: (event) => setField('nodeTimeoutSec', event.target.value === '' ? NaN : Number(event.target.value)),
+                disabled: saving, 'aria-invalid': visibleErrors.nodeTimeoutSec ? 'true' : undefined,
+                'aria-describedby': describedBy('nodeTimeoutSec', 'lf-set-node-timeout-hint', 'lf-set-nodeTimeoutSec-error'),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-set-node-timeout-hint' }, t.settings.nodeTimeoutHint),
+              errorText('nodeTimeoutSec')),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-max-attempts' }, t.settings.maxAttempts),
+              h('input', {
+                id: 'lf-set-max-attempts', className: 'lf-input', type: 'number', min: 1, max: 5, step: 1, inputMode: 'numeric',
+                value: numberInput('maxAttempts'), onChange: (event) => setField('maxAttempts', event.target.value === '' ? NaN : Number(event.target.value)),
+                disabled: saving, 'aria-invalid': visibleErrors.maxAttempts ? 'true' : undefined,
+                'aria-describedby': describedBy('maxAttempts', 'lf-set-max-attempts-hint', 'lf-set-maxAttempts-error'),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-set-max-attempts-hint' }, t.settings.maxAttemptsHint),
+              errorText('maxAttempts'))),
+          h('div', { className: 'lf-switch-list' },
+            h(Toggle, {
+              id: 'lf-set-auto-start', label: t.settings.autoStart, description: t.settings.autoStartDesc,
+              checked: Boolean(draft.autoStartPlans), disabled: saving, onChange: (value) => setField('autoStartPlans', value),
+            }),
+            h('div', { className: 'lf-switch-group' },
+              h(Toggle, {
+                id: 'lf-set-allow-scripts', label: t.settings.allowScripts, description: t.settings.allowScriptsDesc,
+                checked: Boolean(draft.allowScriptNodes), disabled: saving, onChange: (value) => setField('allowScriptNodes', value),
+              }),
+              h('div', { className: 'lf-risk-note', role: 'note' }, h(Icon, { name: 'alert', size: 14 }), h('span', null, t.settings.allowScriptsRisk))),
+            h(Toggle, {
+              id: 'lf-set-auto-resume', label: t.settings.autoResume, description: t.settings.autoResumeDesc,
+              checked: Boolean(draft.autoResumeInterrupted), disabled: saving, onChange: (value) => setField('autoResumeInterrupted', value),
+            }))),
+        h('section', { className: 'lf-card lf-settings-section', 'aria-labelledby': 'lf-set-workspace-title' },
+          h('div', { className: 'lf-section-head' },
+            h('div', null,
+              h('h3', { id: 'lf-set-workspace-title' }, t.settings.workspaceTitle))),
+          h('div', { className: 'lf-settings-grid' },
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-workspace' }, t.settings.defaultWorkspace),
+              h('input', {
+                id: 'lf-set-workspace', className: 'lf-input lf-mono', type: 'text', value: draft.defaultWorkspace || '',
+                onChange: (event) => setField('defaultWorkspace', event.target.value), disabled: saving,
+                placeholder: t.create.workspacePlaceholder, spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off',
+                'aria-invalid': visibleErrors.defaultWorkspace ? 'true' : undefined,
+                'aria-describedby': describedBy('defaultWorkspace', 'lf-set-workspace-hint', 'lf-set-defaultWorkspace-error'),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-set-workspace-hint' }, t.settings.defaultWorkspaceHint),
+              errorText('defaultWorkspace')),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-mock-delay' }, t.settings.mockDelay),
+              h('input', {
+                id: 'lf-set-mock-delay', className: 'lf-input', type: 'number', min: 0, max: 10000, step: 10, inputMode: 'numeric',
+                value: numberInput('mockDelayMs'), onChange: (event) => setField('mockDelayMs', event.target.value === '' ? NaN : Number(event.target.value)),
+                disabled: saving, 'aria-invalid': visibleErrors.mockDelayMs ? 'true' : undefined,
+                'aria-describedby': describedBy('mockDelayMs', 'lf-set-mock-delay-hint', 'lf-set-mockDelayMs-error'),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-set-mock-delay-hint' }, t.settings.mockDelayHint),
+              errorText('mockDelayMs'))),
+          h('div', { className: 'lf-note-box' },
+            h(Icon, { name: 'folder', size: 16 }),
+            h('div', null,
+              h('div', { className: 'lf-note-label' }, t.settings.dataDirLabel),
+              h('code', { className: 'lf-path' }, t.settings.dataDirValue)))),
+        h('section', { className: 'lf-card lf-settings-section', 'aria-labelledby': 'lf-set-providers-title' },
+          h('div', { className: 'lf-section-head' },
+            h('div', null,
+              h('h3', { id: 'lf-set-providers-title' }, t.settings.providersTitle),
+              h('div', { className: 'lf-section-sub' }, t.settings.providersDesc)),
+            h(Button, { icon: 'refresh', busy: detecting, disabled: saving || detecting, onClick: detect }, detecting ? t.settings.detecting : t.settings.detect)),
+          h('div', { className: 'lf-mock-card' },
+            h('div', { className: 'lf-mock-icon' }, h(Icon, { name: 'terminal', size: 19 })),
+            h('div', { className: 'lf-grow' },
+              h('div', { className: 'lf-mock-title' }, h('strong', null, t.settings.mockTitle), h('span', { className: 'lf-tag lf-tag-success' }, t.settings.available)),
+              h('div', { className: 'lf-mock-desc' }, t.settings.mockDesc))),
+          detectError ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert', style: { marginBottom: '10px' } },
+            h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, detectError),
+            h(Button, { size: 'sm', icon: 'refresh', busy: detecting, disabled: detecting, onClick: detect }, t.common.retry)) : null,
+          h('div', { className: 'lf-hint lf-provider-probe-hint' }, t.settings.probeHint),
+          h('div', { className: 'lf-provider-grid' }, PROVIDER_IDS.map((id) => {
+            const config = providerCfg[id] || {};
+            const health = healthById.get(id) || null;
+            const label = (health && health.label) || t.providerNames[id] || id;
+            let options = permissionOptions[id] || FALLBACK_PERMISSIONS[id] || [];
+            if (config.permission && options.indexOf(config.permission) === -1) options = options.concat([config.permission]);
+            const permission = config.permission || options[0] || '';
+            const risky = Boolean(RISKY_PERMISSIONS[permission]);
+            const installed = health && Boolean(health.installed);
+            const available = health && Boolean(health.available);
+            const savedEnabled = !health || health.enabled !== false;
+            return h('article', { className: 'lf-provider-card', key: id, 'aria-labelledby': 'lf-prov-' + id + '-title' },
+              h('div', { className: 'lf-provider-head' },
+                h('div', null,
+                  h('h4', { id: 'lf-prov-' + id + '-title' }, label),
+                  h('code', { className: 'lf-provider-id' }, id)),
+                h('div', { className: 'lf-provider-badges' },
+                  h('span', { className: 'lf-tag ' + (installed ? 'lf-tag-success' : 'lf-tag-idle') }, health ? (installed ? t.settings.installed : t.settings.notInstalled) : t.settings.providerUnknown),
+                  h('span', { className: 'lf-tag ' + (available ? 'lf-tag-success' : (savedEnabled ? 'lf-tag-warn' : 'lf-tag-idle')) }, health ? (available ? t.settings.available : t.settings.unavailable) : t.settings.providerUnknown))),
+              h('div', { className: 'lf-provider-meta' },
+                health ? h('span', null, h('strong', null, t.settings.version + '：'), ' ' + (health.version || '—')) : null,
+                health ? h('span', { className: 'lf-break' }, h('strong', null, t.settings.path + '：'), ' ', h('code', { className: 'lf-code-inline' }, health.path || '—')) : null,
+                health && health.reason ? h('span', { className: 'lf-provider-reason' }, h('strong', null, t.settings.reason + '：'), ' ' + health.reason) : null),
+              h(Toggle, {
+                id: 'lf-prov-' + id + '-enabled', label: t.settings.enabledForUse, description: t.settings.enableDesc,
+                checked: config.enabled !== false, disabled: saving, onChange: (value) => setProvider(id, 'enabled', value),
+              }),
+              h('div', { className: 'lf-provider-fields' },
+                h('div', { className: 'lf-field' },
+                  h('label', { className: 'lf-label', htmlFor: 'lf-prov-' + id + '-exec' }, t.settings.executable),
+                  h('input', {
+                    id: 'lf-prov-' + id + '-exec', className: 'lf-input lf-mono', type: 'text', value: config.executable || '',
+                    onChange: (event) => setProvider(id, 'executable', event.target.value), disabled: saving,
+                    placeholder: fmt(t.settings.defaultCmd, { cmd: DEFAULT_COMMANDS[id] || id }), spellCheck: false,
+                    autoCapitalize: 'off', autoCorrect: 'off',
+                  })),
+                h('div', { className: 'lf-field' },
+                  h('label', { className: 'lf-label', htmlFor: 'lf-prov-' + id + '-model' }, t.settings.model),
+                  h('input', {
+                    id: 'lf-prov-' + id + '-model', className: 'lf-input lf-mono', type: 'text', value: config.model || '',
+                    onChange: (event) => setProvider(id, 'model', event.target.value), disabled: saving,
+                    placeholder: t.settings.modelPlaceholder, spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off',
+                  })),
+                h('div', { className: 'lf-field' },
+                  h('label', { className: 'lf-label', htmlFor: 'lf-prov-' + id + '-permission' }, t.settings.permission),
+                  options.length ? h('select', {
+                    id: 'lf-prov-' + id + '-permission', className: 'lf-select lf-mono', value: permission,
+                    onChange: (event) => setProvider(id, 'permission', event.target.value), disabled: saving,
+                  }, options.map((option) => h('option', { key: option, value: option }, option + (RISKY_PERMISSIONS[option] ? ' ' + t.settings.riskSuffix : ''))))
+                    : h('div', { className: 'lf-hint' }, t.settings.noPermissionOptions)),
+                risky ? h('div', { className: 'lf-risk-note lf-provider-risk', role: 'note' },
+                  h(Icon, { name: 'alert', size: 14 }),
+                  h('span', null, h('strong', null, t.settings.riskyTitle + '：'), t.settings.riskyNote)) : null));
+          }))),
+        saveError ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
+          h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, saveError)) : null,
+        savebar);
+    }
+
+    function Page() {
+      const t = copy();
+      const [, setLocaleRevision] = useState(0);
+      const [data, setData] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [loadError, setLoadError] = useState('');
+      const [detailLoading, setDetailLoading] = useState(false);
+      const [selectedRunId, setSelectedRunId] = useState(null);
+      const [tab, setTab] = useState('desk');
+      const [createOpen, setCreateOpen] = useState(false);
+      const [toast, setToast] = useState(null);
+      const [settingsDraft, setSettingsDraft] = useState(null);
+      const [settingsDirty, setSettingsDirty] = useState(false);
+      const [manualRefresh, setManualRefresh] = useState(false);
+      const tabRef = useRef('desk');
+      tabRef.current = tab;
+      const dataRef = useRef(null);
+      const selectedRef = useRef(null);
+      const inFlightRef = useRef(false);
+      const seqRef = useRef(0);
+      const abortRef = useRef(null);
+      const settingsDirtyRef = useRef(false);
+      const mountedRef = useRef(true);
+
+      useEffect(function () {
+        const listener = function () { if (mountedRef.current) setLocaleRevision((value) => value + 1); };
+        localeListeners.add(listener);
+        return function () { localeListeners.delete(listener); };
+      }, []);
+
+      function notify(text, kind) {
+        setToast({ id: Date.now() + Math.random(), text: text, kind: kind || 'success' });
+      }
+      function defaultRunId(value) {
+        const runs = (value && value.runs) || [];
+        const gate = ((value && value.pendingGates) || []).find((item) => item && runs.some((run) => run.id === item.runId));
+        if (gate) return gate.runId;
+        return runs.length ? runs[0].id : null;
+      }
+      async function requestState(runId, options) {
+        const opts = options || {};
+        const silent = Boolean(opts.silent);
+        const force = Boolean(opts.force);
+        if (inFlightRef.current && silent && !force) return;
+        const id = ++seqRef.current;
+        if (abortRef.current) {
+          try { abortRef.current.abort(); } catch (_) {}
+        }
+        const controller = new AbortController();
+        abortRef.current = controller;
+        inFlightRef.current = true;
+        if (runId && (!dataRef.current || !dataRef.current.run || dataRef.current.run.id !== runId)) setDetailLoading(true);
+        try {
+          const value = await rpc('state', runId ? { runId: runId } : {}, controller.signal);
+          if (id !== seqRef.current || !mountedRef.current) return;
+          dataRef.current = value;
+          setData(value);
+          setLoadError('');
+          setLoading(false);
+          if (value.settings && !settingsDirtyRef.current) setSettingsDraft(value.settings);
+          if (runId) {
+            if (selectedRef.current !== runId) {
+              selectedRef.current = runId;
+              setSelectedRunId(runId);
+            }
+            setDetailLoading(false);
+          } else {
+            const chosen = defaultRunId(value);
+            if (chosen) {
+              selectedRef.current = chosen;
+              setSelectedRunId(chosen);
+              void requestState(chosen, { silent: true, force: true });
+            } else {
+              selectedRef.current = null;
+              setSelectedRunId(null);
+              setDetailLoading(false);
+            }
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          if (id !== seqRef.current || !mountedRef.current) return;
+          if (err && err.status === 404 && runId) {
+            if (selectedRef.current === runId) {
+              selectedRef.current = null;
+              setSelectedRunId(null);
+            }
+            setDetailLoading(false);
+            void requestState(null, { silent: true, force: true });
+            return;
+          }
+          setLoadError(err && err.message ? err.message : String(err));
+          setLoading(false);
+          setDetailLoading(false);
+        } finally {
+          if (id === seqRef.current) inFlightRef.current = false;
+        }
+      }
+      async function manualRefreshState() {
+        if (manualRefresh) return;
+        setManualRefresh(true);
+        try {
+          await requestState(selectedRef.current, { silent: true, force: true });
+        } finally {
+          if (mountedRef.current) setManualRefresh(false);
+        }
+      }
+      async function showRun(runId) {
+        if (!runId) return;
+        selectedRef.current = runId;
+        setSelectedRunId(runId);
+        setTab('desk');
+        await requestState(runId, { silent: true, force: true });
+      }
+      async function selectRun(runId) {
+        if (!runId || manualRefresh) return;
+        selectedRef.current = runId;
+        setSelectedRunId(runId);
+        setTab('desk');
+        await requestState(runId, { silent: true, force: true });
+      }
+      async function handleControl(runId, op) {
+        await rpc('control', { runId: runId, op: op });
+        const messages = {
+          pause: t.toasts.paused, resume: t.toasts.resumed, cancel: t.toasts.cancelled, retry: t.toasts.retried,
+        };
+        notify(messages[op] || t.toasts.runStarted, 'success');
+        await requestState(runId, { silent: true, force: true });
+      }
+      async function handleDeleteRun(runId) {
+        await rpc('deleteRun', { runId: runId });
+        notify(t.toasts.deleted, 'success');
+        if (selectedRef.current === runId) {
+          selectedRef.current = null;
+          setSelectedRunId(null);
+          await requestState(null, { silent: true, force: true });
+        } else {
+          await requestState(selectedRef.current, { silent: true, force: true });
+        }
+      }
+      async function handleDeletePlan(planId) {
+        await rpc('deletePlan', { planId: planId });
+        notify(t.toasts.planDeleted, 'success');
+        await requestState(selectedRef.current, { silent: true, force: true });
+      }
+      async function handleApproveGate(runId, nodeId, comment) {
+        await rpc('approveGate', { runId: runId, nodeId: nodeId, comment: comment });
+        notify(t.toasts.approved, 'success');
+        await requestState(runId, { silent: true, force: true });
+      }
+      async function handleRejectGate(runId, nodeId, targetNodeId, comment) {
+        await rpc('rejectGate', { runId: runId, nodeId: nodeId, targetNodeId: targetNodeId, comment: comment });
+        notify(t.toasts.rejected, 'success');
+        await requestState(runId, { silent: true, force: true });
+      }
+      async function handleReadArtifact(runId, artifactId, signal) {
+        return rpc('readArtifact', { runId: runId, artifactId: artifactId }, signal);
+      }
+      async function handleCreate(payload, start) {
+        const plan = await rpc('generatePlan', payload);
+        const planId = plan && plan.id;
+        if (!planId) throw new Error(t.errors.invalidJson);
+        if (!start) {
+          notify(t.toasts.planSaved, 'success');
+          setTab('desk');
+          await requestState(selectedRef.current, { silent: true, force: true });
+          return { planId: planId, started: false };
+        }
+        try {
+          const started = await rpc('startRun', { planId: planId });
+          const runId = started && (started.id || started.runId || (started.run && started.run.id));
+          if (runId) await showRun(runId);
+          else {
+            setTab('desk');
+            await requestState(null, { silent: true, force: true });
+          }
+          notify(t.toasts.runStarted, 'success');
+          return { planId: planId, runId: runId || null, started: true };
+        } catch (err) {
+          await requestState(selectedRef.current, { silent: true, force: true });
+          if (err && typeof err === 'object') err.planId = planId;
+          throw err;
+        }
+      }
+      async function handleStartExisting(planId) {
+        const started = await rpc('startRun', { planId: planId });
+        const runId = started && (started.id || started.runId || (started.run && started.run.id));
+        if (runId) await showRun(runId);
+        else {
+          setTab('desk');
+          await requestState(null, { silent: true, force: true });
+        }
+        notify(t.toasts.runStarted, 'success');
+        return { runId: runId || null, started: true };
+      }
+      function changeSettingsDraft(next) {
+        setSettingsDraft(next);
+        const server = dataRef.current && dataRef.current.settings;
+        const dirty = !server || !sameJson(next, server);
+        settingsDirtyRef.current = dirty;
+        setSettingsDirty(dirty);
+      }
+      async function handleSaveSettings(next) {
+        const saved = await rpc('saveSettings', { settings: next });
+        if (dataRef.current) {
+          const updated = Object.assign({}, dataRef.current, { settings: saved });
+          dataRef.current = updated;
+          setData(updated);
+        }
+        setSettingsDraft(saved);
+        settingsDirtyRef.current = false;
+        setSettingsDirty(false);
+        notify(t.settings.settingsSaved, 'success');
+        void requestState(selectedRef.current, { silent: true, force: true });
+        return saved;
+      }
+      async function handleDetectProviders() {
+        const list = await rpc('detectProviders', {});
+        if (dataRef.current) {
+          const updated = Object.assign({}, dataRef.current, { providers: list });
+          dataRef.current = updated;
+          setData(updated);
+        }
+        notify(t.settings.detected, 'success');
+        return list;
+      }
+
+      useEffect(function () {
+        mountedRef.current = true;
+        void requestState(null);
+        const timer = setInterval(function () {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          if (tabRef.current === 'settings') return;
+          const known = dataRef.current;
+          if (!known) return;
+          const active = (known.runs || []).some((run) => !TERMINAL_STATUSES[run.status]);
+          if (!active && tabRef.current !== 'desk') return;
+          if (!active && known.run && TERMINAL_STATUSES[known.run.status]) return;
+          void requestState(selectedRef.current, { silent: true });
+        }, 1500);
+        return function () {
+          mountedRef.current = false;
+          clearInterval(timer);
+          seqRef.current += 1;
+          if (abortRef.current) {
+            try { abortRef.current.abort(); } catch (_) {}
+          }
+        };
+      }, []);
+      useEffect(function () {
+        if (!toast) return undefined;
+        const timer = setTimeout(function () { setToast(null); }, toast.kind === 'error' ? 6500 : 4200);
+        return function () { clearTimeout(timer); };
+      }, [toast]);
+
+      const header = h('header', { className: 'lf-header' },
+        h('div', { className: 'lf-brand' },
+          h('div', { className: 'lf-logo', 'aria-hidden': 'true' }, h(Icon, { name: 'loop', size: 27 })),
+          h('div', { className: 'lf-brand-text' },
+            h('h1', { className: 'lf-title' }, t.brand.title),
+            h('p', { className: 'lf-subtitle' }, t.brand.subtitle))),
+        h('div', { className: 'lf-header-actions' },
+          h('span', { className: 'lf-local-badge' }, h('span', { className: 'lf-run-dot lf-dot-success', 'aria-hidden': 'true' }), t.brand.local),
+          h(Button, {
+            icon: 'refresh', busy: manualRefresh, disabled: !data || manualRefresh, onClick: manualRefreshState,
+            'aria-label': t.brand.refreshAria, title: t.brand.refreshAria,
+          }, t.brand.refresh),
+          h(Button, { variant: 'primary', icon: 'plus', disabled: !data, onClick: function () { setCreateOpen(true); } }, t.brand.newPlan)));
+
+      const rootStyle = h('style', null, CSS);
+      if (!data) {
+        return h('div', { className: 'lf-root' }, rootStyle, header,
+          h('main', { className: 'lf-content' },
+            loading
+              ? h('div', { className: 'lf-loading', role: 'status', 'aria-live': 'polite' },
+                h('div', { className: 'lf-loading-title' }, h(Spinner, { size: 18 }), h('span', null, t.common.loading)),
+                h('div', { className: 'lf-loading-grid' },
+                  h('div', { className: 'lf-card lf-skeleton lf-skeleton-side' }),
+                  h('div', { className: 'lf-card lf-skeleton lf-skeleton-main' })))
+              : h('section', { className: 'lf-card lf-state', role: 'alert' },
+                h('div', { className: 'lf-state-icon lf-state-icon-error' }, h(Icon, { name: 'alert', size: 27 })),
+                h('h2', null, t.errors.initTitle),
+                h('p', null, t.errors.initDesc),
+                loadError ? h('div', { className: 'lf-error-detail' }, loadError) : null,
+                h(Button, { variant: 'primary', icon: 'refresh', busy: manualRefresh, disabled: manualRefresh, onClick: manualRefreshState }, t.common.retry))));
+      }
+
+      const selectedRun = data.run && data.run.id === selectedRunId ? data.run : null;
+      const pendingTotal = (data.pendingGates || []).length;
+      const tabDefs = [
+        { id: 'desk', label: t.tabs.desk, badge: pendingTotal },
+        { id: 'runs', label: t.tabs.runs, badge: 0 },
+        { id: 'settings', label: t.tabs.settings, badge: 0 },
+      ];
+      function onTabKey(event, index) {
+        let nextIndex = -1;
+        if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabDefs.length;
+        else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabDefs.length) % tabDefs.length;
+        else if (event.key === 'Home') nextIndex = 0;
+        else if (event.key === 'End') nextIndex = tabDefs.length - 1;
+        else return;
+        event.preventDefault();
+        const next = tabDefs[nextIndex];
+        setTab(next.id);
+        const el = document.getElementById('lf-tab-' + next.id);
+        if (el) el.focus();
+      }
+      const tabs = h('nav', { className: 'lf-tabs', role: 'tablist', 'aria-label': t.tabs.aria },
+        tabDefs.map(function (item, index) {
+          const active = tab === item.id;
+          return h('button', {
+            key: item.id, type: 'button', role: 'tab', id: 'lf-tab-' + item.id, className: 'lf-tab' + (active ? ' is-active' : ''),
+            'aria-selected': active, tabIndex: active ? 0 : -1,
+            onClick: function () { setTab(item.id); }, onKeyDown: function (event) { onTabKey(event, index); },
+          },
+            h('span', null, item.label),
+            item.badge > 0 ? h('span', {
+              className: 'lf-tab-badge', 'aria-label': fmt(t.desk.gateSummary, { n: item.badge }),
+            }, String(item.badge)) : null);
+        }));
+
+      let panel;
+      if (tab === 'runs') {
+        panel = h(RunsTable, {
+          data: data, onOpen: selectRun, onDeleteRun: handleDeleteRun,
+          onCreate: function () { setCreateOpen(true); },
+        });
+      } else if (tab === 'settings') {
+        panel = h(SettingsPanel, {
+          data: data, draft: settingsDraft, dirty: settingsDirty, onChange: changeSettingsDraft,
+          onSave: handleSaveSettings, onDetect: handleDetectProviders,
+        });
+      } else {
+        panel = h(OrchestrationPage, {
+          data: data, selectedRunId: selectedRunId, selectedRun: selectedRun, detailLoading: detailLoading,
+          onSelectRun: selectRun, onOpenCreate: function () { setCreateOpen(true); },
+          onStartExisting: handleStartExisting, onDeletePlan: handleDeletePlan,
+          onControl: handleControl, onDeleteRun: handleDeleteRun,
+          onApprove: handleApproveGate, onReject: handleRejectGate,
+          onReadArtifact: handleReadArtifact, onRefresh: manualRefreshState,
+        });
+      }
+
+      return h('div', { className: 'lf-root' }, rootStyle, header, tabs,
+        h('main', {
+          className: 'lf-content', id: 'lf-tabpanel-' + tab, role: 'tabpanel', 'aria-labelledby': 'lf-tab-' + tab, tabIndex: -1,
+        },
+          loadError ? h('div', { className: 'lf-banner lf-banner-error lf-global-alert', role: 'alert' },
+            h(Icon, { name: 'alert', size: 17 }),
+            h('span', { className: 'lf-grow' }, fmt(t.errors.connectionBanner, { message: loadError })),
+            h(Button, { size: 'sm', icon: 'refresh', busy: manualRefresh, disabled: manualRefresh, onClick: manualRefreshState }, t.common.retry)) : null,
+          panel),
+        createOpen ? h(CreateRunDialog, {
+          data: data, settings: data.settings || {}, onCreate: handleCreate, onStartExisting: handleStartExisting,
+          onClose: function () { setCreateOpen(false); },
+        }) : null,
+        h(Toast, { toast: toast, onClose: function () { setToast(null); } }));
+    }
+
+    const CSS_BASE = `
+      .lf-root {
+        --lf-bg:var(--dsw-alias-bg-base); --lf-l1:var(--dsw-alias-bg-layer-1); --lf-l2:var(--dsw-alias-bg-layer-2);
+        --lf-overlay:var(--dsw-alias-bg-overlay); --lf-b1:var(--dsw-alias-border-l1); --lf-b2:var(--dsw-alias-border-l2);
+        --lf-brand:var(--dsw-alias-brand-primary); --lf-text:var(--dsw-alias-label-primary); --lf-muted:var(--dsw-alias-label-secondary);
+        --lf-success:var(--dsw-alias-state-success-primary); --lf-warn:var(--dsw-alias-state-warn-primary);
+        --lf-error:var(--dsw-alias-state-error-primary); --lf-idle:var(--dsw-alias-state-idle-primary);
+        height:100%; width:100%; max-width:1560px; margin:0 auto; padding:0 20px 18px; box-sizing:border-box;
+        display:flex; flex-direction:column; overflow:hidden; background:var(--lf-bg); color:var(--lf-text);
+        font-family:inherit; font-size:14px; line-height:1.5; text-align:left; -webkit-font-smoothing:antialiased;
+      }
+      .lf-root *, .lf-root *::before, .lf-root *::after { box-sizing:border-box; }
+      .lf-root h1, .lf-root h2, .lf-root h3, .lf-root h4, .lf-root p { margin:0; }
+      .lf-root h1, .lf-root h2, .lf-root h3, .lf-root h4 { color:var(--lf-text); font-weight:650; }
+      .lf-root button, .lf-root input, .lf-root select, .lf-root textarea { font:inherit; }
+      .lf-root button:focus-visible, .lf-root a:focus-visible, .lf-root input:focus-visible,
+      .lf-root select:focus-visible, .lf-root textarea:focus-visible, .lf-root summary:focus-visible,
+      .lf-root [tabindex]:focus-visible { outline:2px solid var(--lf-brand); outline-offset:2px; }
+      .lf-root ::selection { background:color-mix(in srgb, var(--lf-brand) 28%, transparent); }
+      .lf-icon { display:block; flex:none; }
+      .lf-sr-only { position:absolute !important; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+      .lf-grow { flex:1 1 auto; min-width:0; }
+      .lf-muted { color:var(--lf-muted); font-size:12.5px; }
+      .lf-break { overflow-wrap:anywhere; word-break:break-word; }
+      .lf-nowrap { white-space:nowrap; }
+      .lf-mono { font-family:ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-variant-numeric:tabular-nums; }
+      .lf-fg-brand { color:var(--lf-brand); } .lf-fg-success { color:var(--lf-success); }
+      .lf-fg-warn { color:var(--lf-warn); } .lf-fg-error { color:var(--lf-error); } .lf-fg-idle { color:var(--lf-muted); }
+      .lf-spinner { display:block; flex:none; animation:lfSpin .85s linear infinite; }
+      @keyframes lfSpin { to { transform:rotate(360deg); } }
+      @keyframes lfPulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.35; transform:scale(.72); } }
+      @keyframes lfShimmer { 0% { background-position:100% 0; } 100% { background-position:0 0; } }
+      @keyframes lfToastIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+
+      .lf-header { flex:none; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:18px 2px 14px; }
+      .lf-brand { display:flex; align-items:center; gap:12px; min-width:0; }
+      .lf-logo { width:44px; height:44px; flex:none; display:grid; place-items:center; border-radius:13px; color:var(--lf-brand);
+        background:color-mix(in srgb, var(--lf-brand) 13%, transparent); border:1px solid color-mix(in srgb, var(--lf-brand) 32%, transparent);
+        box-shadow:inset 0 1px 0 color-mix(in srgb, var(--lf-text) 12%, transparent); }
+      .lf-brand-text { min-width:0; }
+      .lf-title { font-size:21px; line-height:1.3; letter-spacing:-.01em; }
+      .lf-subtitle { margin-top:3px; font-size:12.5px; color:var(--lf-muted); }
+      .lf-header-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+      .lf-local-badge { display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:999px; font-size:11.5px; color:var(--lf-muted);
+        background:color-mix(in srgb, var(--lf-l2) 70%, transparent); border:1px solid var(--lf-b1); white-space:nowrap; }
+      .lf-local-badge .lf-run-dot { margin-top:0; }
+
+      .lf-btn { appearance:none; -webkit-appearance:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:7px 12px;
+        border-radius:8px; border:1px solid var(--lf-b1); background:var(--lf-l1); color:var(--lf-text); font-size:13px; font-weight:600; line-height:1.35;
+        cursor:pointer; white-space:nowrap; text-decoration:none; transition:background .15s ease, border-color .15s ease, opacity .15s ease; }
+      .lf-btn:hover { background:var(--lf-l2); border-color:var(--lf-b2); }
+      .lf-btn:active { transform:translateY(1px); }
+      .lf-btn:disabled { opacity:.5; cursor:not-allowed; transform:none; }
+      .lf-btn-primary { background:var(--lf-brand); border-color:var(--lf-brand); color:var(--lf-bg); }
+      .lf-btn-primary:hover { background:color-mix(in srgb, var(--lf-brand) 88%, var(--lf-bg)); border-color:var(--lf-brand); }
+      .lf-btn-ghost { background:transparent; border-color:transparent; color:var(--lf-muted); }
+      .lf-btn-ghost:hover { background:var(--lf-l2); border-color:transparent; color:var(--lf-text); }
+      .lf-btn-ghost:disabled { background:transparent; }
+      .lf-btn-warn { color:var(--lf-warn); border-color:color-mix(in srgb, var(--lf-warn) 42%, var(--lf-b1));
+        background:color-mix(in srgb, var(--lf-warn) 9%, var(--lf-l1)); }
+      .lf-btn-warn:hover { background:color-mix(in srgb, var(--lf-warn) 16%, var(--lf-l1)); border-color:color-mix(in srgb, var(--lf-warn) 55%, var(--lf-b1)); }
+      .lf-btn-danger { color:var(--lf-error); border-color:color-mix(in srgb, var(--lf-error) 42%, var(--lf-b1));
+        background:color-mix(in srgb, var(--lf-error) 8%, var(--lf-l1)); }
+      .lf-btn-danger:hover { background:color-mix(in srgb, var(--lf-error) 15%, var(--lf-l1)); border-color:color-mix(in srgb, var(--lf-error) 55%, var(--lf-b1)); }
+      .lf-btn-danger-solid { background:var(--lf-error); border-color:var(--lf-error); color:var(--lf-bg); }
+      .lf-btn-danger-solid:hover { background:color-mix(in srgb, var(--lf-error) 88%, var(--lf-bg)); border-color:var(--lf-error); }
+      .lf-btn-quiet-danger { color:var(--lf-error); }
+      .lf-btn-quiet-danger:hover { color:var(--lf-error); background:color-mix(in srgb, var(--lf-error) 9%, transparent); }
+      .lf-btn-sm { padding:4px 8px; border-radius:6px; font-size:12px; gap:4px; }
+      .lf-btn-sm.lf-icon-only { width:29px; height:29px; padding:4px; }
+      .lf-btn:not(.lf-btn-sm).lf-icon-only { width:34px; height:34px; padding:7px; }
+      .lf-btn-label { display:inline-block; }
+      .lf-link-btn { appearance:none; background:none; border:0; padding:0; color:var(--lf-brand); font-size:12.5px; line-height:1.4; cursor:pointer;
+        text-decoration:underline; text-underline-offset:2px; }
+      .lf-link-btn:hover { color:color-mix(in srgb, var(--lf-brand) 78%, var(--lf-text)); }
+      .lf-link-btn:disabled { opacity:.5; cursor:not-allowed; }
+      .lf-inline-icon-btn { display:inline-flex; align-items:center; gap:3px; text-decoration:none; }
+
+      .lf-tabs { flex:none; display:flex; align-items:center; gap:4px; overflow-x:auto; padding:0 2px; border-bottom:1px solid var(--lf-b1); }
+      .lf-tab { appearance:none; background:transparent; border:0; border-bottom:2px solid transparent; margin-bottom:-1px; color:var(--lf-muted);
+        padding:9px 12px 10px; display:inline-flex; align-items:center; gap:6px; font-size:13.5px; font-weight:600; white-space:nowrap; cursor:pointer; }
+      .lf-tab:hover { color:var(--lf-text); background:color-mix(in srgb, var(--lf-l2) 55%, transparent); }
+      .lf-tab.is-active { color:var(--lf-text); border-bottom-color:var(--lf-brand); }
+      .lf-tab-badge { min-width:19px; height:19px; padding:0 5px; display:inline-grid; place-items:center; border-radius:999px; font-size:11px; font-weight:700;
+        color:var(--lf-warn); background:color-mix(in srgb, var(--lf-warn) 16%, transparent); border:1px solid color-mix(in srgb, var(--lf-warn) 35%, transparent); }
+      .lf-content { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; padding:16px 2px 28px; scrollbar-gutter:stable; }
+      .lf-global-alert { margin-bottom:12px; }
+
+      .lf-card { background:var(--lf-l1); border:1px solid var(--lf-b1); border-radius:14px; min-width:0;
+        box-shadow:0 1px 2px color-mix(in srgb, var(--lf-text) 4%, transparent); }
+      .lf-card-pad { padding:14px 16px; }
+      .lf-section-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:11px; }
+      .lf-section-head h2 { font-size:16px; }
+      .lf-section-head h3 { font-size:14px; line-height:1.4; }
+      .lf-section-sub { margin-top:2px; color:var(--lf-muted); font-size:12px; }
+      .lf-eyebrow { display:flex; align-items:center; gap:5px; color:var(--lf-muted); font-size:11.5px; font-weight:650; margin-bottom:3px; }
+      .lf-eyebrow-warn { color:var(--lf-warn); }
+      .lf-count-text { color:var(--lf-muted); font-size:11.5px; font-variant-numeric:tabular-nums; }
+      .lf-subhead { display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:12.5px; }
+
+      .lf-pill { display:inline-flex; align-items:center; gap:6px; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:650; white-space:nowrap;
+        border:1px solid transparent; line-height:1.5; }
+      .lf-pill-sm { padding:1px 6px; font-size:10.5px; gap:4px; }
+      .lf-dot { width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; }
+      .lf-pill-sm .lf-dot { width:5px; height:5px; }
+      .lf-dot-running { animation:lfPulse 1.5s ease-in-out infinite; }
+      .lf-pill-brand { color:var(--lf-brand); background:color-mix(in srgb, var(--lf-brand) 11%, transparent); border-color:color-mix(in srgb, var(--lf-brand) 28%, transparent); }
+      .lf-pill-success { color:var(--lf-success); background:color-mix(in srgb, var(--lf-success) 11%, transparent); border-color:color-mix(in srgb, var(--lf-success) 30%, transparent); }
+      .lf-pill-warn { color:var(--lf-warn); background:color-mix(in srgb, var(--lf-warn) 12%, transparent); border-color:color-mix(in srgb, var(--lf-warn) 34%, transparent); }
+      .lf-pill-error { color:var(--lf-error); background:color-mix(in srgb, var(--lf-error) 10%, transparent); border-color:color-mix(in srgb, var(--lf-error) 32%, transparent); }
+      .lf-pill-idle { color:var(--lf-muted); background:var(--lf-l2); border-color:var(--lf-b1); }
+      .lf-run-dot { width:9px; height:9px; border-radius:50%; flex:none; background:var(--lf-idle); margin-top:5px; }
+      .lf-dot-brand { background:var(--lf-brand); } .lf-dot-success { background:var(--lf-success); }
+      .lf-dot-warn { background:var(--lf-warn); } .lf-dot-error { background:var(--lf-error); } .lf-dot-idle { background:var(--lf-idle); }
+      .lf-tag { display:inline-flex; align-items:center; padding:1px 6px; border-radius:5px; border:1px solid var(--lf-b1); font-size:10.5px; font-weight:650; white-space:nowrap; }
+      .lf-tag-success { color:var(--lf-success); border-color:color-mix(in srgb, var(--lf-success) 30%, var(--lf-b1)); background:color-mix(in srgb, var(--lf-success) 7%, transparent); }
+      .lf-tag-warn { color:var(--lf-warn); border-color:color-mix(in srgb, var(--lf-warn) 35%, var(--lf-b1)); background:color-mix(in srgb, var(--lf-warn) 7%, transparent); }
+      .lf-tag-idle { color:var(--lf-muted); background:var(--lf-l2); }
+      .lf-mini-tag { display:inline-flex; align-items:center; padding:1px 5px; border-radius:4px; background:var(--lf-l2); color:var(--lf-muted);
+        font-size:10.5px; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+      .lf-mini-tag-warn { color:var(--lf-warn); background:color-mix(in srgb, var(--lf-warn) 11%, transparent); }
+      .lf-kind-badge { display:inline-flex; align-items:center; padding:1px 5px; border-radius:4px; background:var(--lf-l2); color:var(--lf-muted);
+        border:1px solid var(--lf-b1); font-size:10.5px; font-weight:650; white-space:nowrap; }
+      .lf-kind-final { color:var(--lf-brand); background:color-mix(in srgb, var(--lf-brand) 11%, transparent); border-color:color-mix(in srgb, var(--lf-brand) 28%, transparent); }
+
+      .lf-banner { display:flex; align-items:flex-start; gap:8px; padding:9px 11px; border-radius:9px; border:1px solid var(--lf-b1);
+        font-size:12.5px; line-height:1.5; overflow-wrap:anywhere; }
+      .lf-banner > .lf-icon { margin-top:2px; }
+      .lf-banner-error { color:var(--lf-error); background:color-mix(in srgb, var(--lf-error) 8%, var(--lf-l1)); border-color:color-mix(in srgb, var(--lf-error) 36%, var(--lf-b1)); }
+      .lf-banner-warn { color:var(--lf-warn); background:color-mix(in srgb, var(--lf-warn) 8%, var(--lf-l1)); border-color:color-mix(in srgb, var(--lf-warn) 36%, var(--lf-b1)); }
+      .lf-banner-info { color:var(--lf-text); background:color-mix(in srgb, var(--lf-brand) 7%, var(--lf-l1)); border-color:color-mix(in srgb, var(--lf-brand) 28%, var(--lf-b1)); }
+      .lf-banner-info > .lf-icon { color:var(--lf-brand); }
+      .lf-field { display:flex; flex-direction:column; gap:5px; min-width:0; }
+      .lf-fieldset { border:0; padding:0; margin:0; min-width:0; }
+      .lf-fieldset legend { padding:0; margin-bottom:5px; }
+      .lf-label-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+      .lf-label { display:inline-block; font-size:12.5px; font-weight:650; color:var(--lf-text); }
+      .lf-input, .lf-textarea, .lf-select { width:100%; background:var(--lf-bg); color:var(--lf-text); border:1px solid var(--lf-b1); border-radius:8px;
+        padding:8px 10px; font-size:13px; line-height:1.5; transition:border-color .15s ease; }
+      .lf-input:hover:not(:disabled), .lf-textarea:hover:not(:disabled), .lf-select:hover:not(:disabled) { border-color:var(--lf-b2); }
+      .lf-input:focus-visible, .lf-textarea:focus-visible, .lf-select:focus-visible { border-color:var(--lf-brand); outline:2px solid color-mix(in srgb, var(--lf-brand) 45%, transparent); outline-offset:1px; }
+      .lf-input:disabled, .lf-textarea:disabled, .lf-select:disabled { opacity:.55; cursor:not-allowed; }
+      .lf-input::placeholder, .lf-textarea::placeholder { color:var(--lf-muted); opacity:.78; }
+      .lf-input[aria-invalid="true"], .lf-textarea[aria-invalid="true"], .lf-select[aria-invalid="true"] { border-color:var(--lf-error); }
+      .lf-textarea { resize:vertical; min-height:96px; line-height:1.55; }
+      .lf-select { appearance:auto; }
+      .lf-hint { color:var(--lf-muted); font-size:11.5px; line-height:1.45; }
+      .lf-field-error { color:var(--lf-error); font-size:12px; line-height:1.45; margin:0; }
+      .lf-hint-row { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+      .lf-char-count { color:var(--lf-muted); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .lf-path { display:inline-block; max-width:100%; padding:2px 5px; border-radius:5px; background:var(--lf-bg); border:1px solid var(--lf-b1);
+        font-family:ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size:11.5px; line-height:1.45; overflow-wrap:anywhere; word-break:break-word; }
+      .lf-code-inline { font-family:ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size:11.5px; overflow-wrap:anywhere; }
+
+      .lf-state { padding:40px 24px; display:flex; flex-direction:column; align-items:center; gap:11px; text-align:center; }
+      .lf-state h2, .lf-state h3 { font-size:19px; }
+      .lf-state p { color:var(--lf-muted); max-width:560px; font-size:13px; overflow-wrap:anywhere; }
+      .lf-state-compact { padding:30px 20px; }
+      .lf-state-compact h3 { font-size:16px; }
+      .lf-state-icon { width:54px; height:54px; display:grid; place-items:center; border-radius:16px; color:var(--lf-brand);
+        background:color-mix(in srgb, var(--lf-brand) 12%, transparent); border:1px solid color-mix(in srgb, var(--lf-brand) 25%, transparent); }
+      .lf-state-icon-error { color:var(--lf-error); background:color-mix(in srgb, var(--lf-error) 10%, transparent); border-color:color-mix(in srgb, var(--lf-error) 30%, transparent); }
+      .lf-error-detail { color:var(--lf-error); font-size:12.5px; max-width:640px; overflow-wrap:anywhere; padding:8px 10px; border-radius:8px;
+        background:color-mix(in srgb, var(--lf-error) 7%, transparent); border:1px solid color-mix(in srgb, var(--lf-error) 28%, transparent); }
+      .lf-empty { padding:44px 28px; display:flex; flex-direction:column; align-items:center; gap:12px; text-align:center; }
+      .lf-empty-icon { width:64px; height:64px; display:grid; place-items:center; border-radius:20px; color:var(--lf-brand);
+        background:color-mix(in srgb, var(--lf-brand) 12%, transparent); border:1px solid color-mix(in srgb, var(--lf-brand) 28%, transparent); }
+      .lf-empty h2 { font-size:24px; letter-spacing:-.015em; }
+      .lf-empty-desc { max-width:620px; color:var(--lf-muted); font-size:13.5px; }
+      .lf-flow { display:flex; align-items:center; justify-content:center; gap:7px; flex-wrap:wrap; margin:8px 0 2px; }
+      .lf-flow-step { display:inline-flex; align-items:center; gap:6px; padding:8px 11px; border-radius:9px; background:var(--lf-l2); border:1px solid var(--lf-b1);
+        color:var(--lf-text); font-size:12.5px; font-weight:600; }
+      .lf-flow-step .lf-icon { color:var(--lf-brand); }
+      .lf-flow-arrow { color:var(--lf-muted); display:inline-flex; }
+      .lf-empty-hint { display:inline-flex; align-items:center; gap:6px; color:var(--lf-muted); font-size:12px; }
+      .lf-empty-inline { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:20px 12px; text-align:center; color:var(--lf-muted); font-size:12.5px; }
+      .lf-empty-inline-small { padding:14px 8px; }
+      .lf-empty-inline .lf-icon { color:var(--lf-muted); opacity:.8; }
+
+      .lf-loading { display:flex; flex-direction:column; gap:12px; }
+      .lf-loading-title { display:flex; align-items:center; gap:8px; color:var(--lf-muted); font-size:13px; }
+      .lf-loading-grid { display:grid; grid-template-columns:minmax(230px, 290px) minmax(0, 1fr); gap:16px; }
+      .lf-skeleton { border-radius:12px; background:linear-gradient(100deg, var(--lf-l2) 25%, var(--lf-l1) 42%, var(--lf-l2) 60%);
+        background-size:300% 100%; animation:lfShimmer 1.5s linear infinite; border:0; }
+      .lf-skeleton-side { height:260px; } .lf-skeleton-main { height:420px; }
+      .lf-skeleton-line { height:18px; width:100%; border-radius:6px; margin-top:4px; }
+      .lf-skeleton-short { width:56%; }
+      .lf-detail-loading { padding:18px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--lf-muted); font-size:13px; min-height:140px; text-align:center; }
+    `;
+
+    const CSS_LAYOUT = `
+      .lf-desk-empty { display:flex; flex-direction:column; gap:14px; }
+      .lf-saved { margin-bottom:14px; padding:13px 15px; display:flex; flex-direction:column; gap:10px; }
+      .lf-saved-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+      .lf-saved-heading { display:flex; align-items:baseline; gap:9px; flex-wrap:wrap; }
+      .lf-saved-heading h2 { font-size:14px; }
+      .lf-saved-list { display:flex; flex-direction:column; gap:7px; }
+      .lf-saved-item { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+        padding:9px 11px; border:1px solid var(--lf-b1); border-radius:10px; background:var(--lf-l2); }
+      .lf-saved-main { min-width:0; flex:1 1 240px; display:flex; flex-direction:column; gap:2px; }
+      .lf-saved-name { font-size:13px; font-weight:650; color:var(--lf-text); overflow-wrap:anywhere; }
+      .lf-saved-meta { font-size:11.5px; color:var(--lf-muted); overflow-wrap:anywhere; }
+      .lf-saved-path { font-family:ui-monospace, SFMono-Regular, Consolas, monospace; }
+      .lf-saved-actions { display:flex; align-items:center; justify-content:flex-end; gap:6px; flex-wrap:wrap; }
+      .lf-saved-confirm { font-size:12px; color:var(--lf-warn); margin-right:2px; }
+      .lf-desk { display:grid; grid-template-columns:minmax(250px, 300px) minmax(0, 1fr); gap:16px; align-items:start; }
+      .lf-queue { padding:12px 10px 10px; position:sticky; top:0; }
+      .lf-queue-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:2px 5px 9px; }
+      .lf-queue-head h2 { font-size:14px; }
+      .lf-queue-list { display:flex; flex-direction:column; gap:3px; }
+      .lf-queue-item { width:100%; display:flex; align-items:flex-start; gap:9px; padding:9px 9px; margin:0; text-align:left; color:inherit;
+        background:transparent; border:1px solid transparent; border-radius:10px; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
+      .lf-queue-item:hover { background:var(--lf-l2); }
+      .lf-queue-item.is-selected { background:color-mix(in srgb, var(--lf-brand) 9%, transparent); border-color:color-mix(in srgb, var(--lf-brand) 34%, transparent); }
+      .lf-queue-item .lf-run-dot { margin-top:6px; }
+      .lf-queue-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:4px; }
+      .lf-queue-title { font-size:13px; font-weight:650; line-height:1.4; color:var(--lf-text); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+      .lf-queue-meta { display:flex; align-items:center; gap:5px; flex-wrap:wrap; color:var(--lf-muted); font-size:11.5px; line-height:1.4; }
+      .lf-queue-meta time { font-variant-numeric:tabular-nums; }
+      .lf-sep { opacity:.6; }
+      .lf-queue-progress { height:3px; border-radius:999px; background:var(--lf-l2); overflow:hidden; display:block; }
+      .lf-queue-progress-bar { display:block; height:100%; border-radius:inherit; background:color-mix(in srgb, var(--lf-brand) 72%, transparent); transition:width .3s ease; }
+      .lf-queue-pending { display:inline-flex; align-items:center; gap:4px; color:var(--lf-warn); font-size:11.5px; font-weight:650; }
+      .lf-queue-foot { display:flex; align-items:center; gap:6px; margin-top:9px; padding:9px 5px 2px; border-top:1px solid var(--lf-b1); color:var(--lf-muted); font-size:11px; line-height:1.45; }
+      .lf-detail { min-width:0; display:flex; flex-direction:column; gap:14px; }
+      .lf-run-head { padding:16px 18px; display:flex; flex-direction:column; gap:12px; }
+      .lf-run-head-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+      .lf-run-heading { min-width:0; flex:1 1 260px; }
+      .lf-run-title-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+      .lf-run-title-row h2 { font-size:19px; line-height:1.35; letter-spacing:-.01em; overflow-wrap:anywhere; }
+      .lf-run-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+      .lf-gate-alert { display:flex; align-items:center; gap:7px; padding:8px 11px; border-radius:9px; color:var(--lf-warn); font-size:12.5px;
+        background:color-mix(in srgb, var(--lf-warn) 10%, transparent); border:1px solid color-mix(in srgb, var(--lf-warn) 34%, var(--lf-b1)); }
+      .lf-goal { padding:10px 12px; border-radius:10px; background:var(--lf-l2); border:1px solid var(--lf-b1); min-width:0; }
+      .lf-goal-text { margin-top:3px; font-size:13.5px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; }
+      .lf-kv-label { display:block; color:var(--lf-muted); font-size:11px; font-weight:600; line-height:1.45; }
+      .lf-kv-value { display:block; margin-top:2px; font-size:12.5px; line-height:1.5; overflow-wrap:anywhere; }
+      .lf-meta-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:9px 14px; }
+      .lf-meta { min-width:0; }
+      .lf-meta-value { margin-top:2px; font-size:12.5px; line-height:1.5; overflow-wrap:anywhere; }
+      .lf-progress-row { display:flex; align-items:center; gap:10px; }
+      .lf-progress { flex:1 1 auto; height:8px; min-width:40px; border-radius:999px; overflow:hidden; background:var(--lf-l2); border:1px solid var(--lf-b1); }
+      .lf-progress-bar { display:block; height:100%; border-radius:inherit; background:var(--lf-brand); transition:width .3s ease; }
+      .lf-progress-text { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; color:var(--lf-muted); font-size:12px; font-variant-numeric:tabular-nums; }
+      .lf-progress-dot { opacity:.5; }
+      .lf-progress-mini { height:5px; flex:none; width:100%; display:block; }
+      .lf-confirm { display:flex; align-items:flex-start; gap:9px; flex-wrap:wrap; padding:10px 11px; border-radius:10px;
+        color:var(--lf-error); background:color-mix(in srgb, var(--lf-error) 7%, var(--lf-l1)); border:1px solid color-mix(in srgb, var(--lf-error) 32%, var(--lf-b1)); }
+      .lf-confirm-icon { margin-top:1px; }
+      .lf-confirm-text { flex:1 1 240px; min-width:0; font-size:12.5px; line-height:1.5; }
+      .lf-confirm-text p { margin-top:2px; color:var(--lf-text); overflow-wrap:anywhere; }
+      .lf-confirm-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+      .lf-detail-grid { display:grid; grid-template-columns:minmax(0, 1.55fr) minmax(280px, .85fr); gap:14px; align-items:start; }
+      .lf-col { min-width:0; display:flex; flex-direction:column; gap:14px; }
+
+      .lf-approval { padding:16px 18px; display:flex; flex-direction:column; gap:11px; border-radius:14px;
+        background:color-mix(in srgb, var(--lf-warn) 8%, var(--lf-l1)); border:1px solid color-mix(in srgb, var(--lf-warn) 46%, var(--lf-b1));
+        box-shadow:0 6px 24px color-mix(in srgb, var(--lf-warn) 10%, transparent); }
+      .lf-approval-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+      .lf-approval-heading { display:flex; align-items:flex-start; gap:10px; min-width:0; }
+      .lf-approval-heading h3 { font-size:16px; line-height:1.4; overflow-wrap:anywhere; }
+      .lf-approval-icon { width:35px; height:35px; flex:none; display:grid; place-items:center; border-radius:10px; color:var(--lf-warn);
+        background:color-mix(in srgb, var(--lf-warn) 15%, transparent); border:1px solid color-mix(in srgb, var(--lf-warn) 35%, transparent); }
+      .lf-approval-note { display:flex; align-items:center; gap:7px; padding:7px 10px; border-radius:8px; font-size:12.5px; font-weight:650; color:var(--lf-text);
+        background:color-mix(in srgb, var(--lf-warn) 14%, transparent); border:1px dashed color-mix(in srgb, var(--lf-warn) 45%, transparent); }
+      .lf-approval-note .lf-icon { color:var(--lf-warn); }
+      .lf-approval-instructions { font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .lf-upstream { display:flex; flex-direction:column; gap:5px; }
+      .lf-upstream-label { font-size:11.5px; font-weight:650; color:var(--lf-muted); }
+      .lf-upstream-list { display:flex; flex-wrap:wrap; gap:5px; }
+      .lf-upstream-chip { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:6px; font-size:11.5px;
+        background:color-mix(in srgb, var(--lf-bg) 72%, transparent); border:1px solid var(--lf-b1); color:var(--lf-muted); }
+      .lf-reject-panel { display:flex; flex-direction:column; gap:10px; padding:11px 12px; border-radius:10px; background:var(--lf-bg); border:1px solid var(--lf-b1); }
+      .lf-reject-panel .lf-approval-actions { justify-content:flex-start; }
+      .lf-approval-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
+      .lf-gate-comment { min-height:82px; }
+
+      .lf-dag-scroll { overflow-x:auto; padding:3px 2px 8px; margin:0 -2px; }
+      .lf-dag { display:flex; align-items:stretch; gap:6px; min-width:max-content; }
+      .lf-dag-col { display:flex; flex-direction:column; gap:7px; padding:8px; min-width:170px; border-radius:11px;
+        border:1px solid var(--lf-b1); background:color-mix(in srgb, var(--lf-l2) 65%, transparent); }
+      .lf-dag-col.is-parallel { border-color:color-mix(in srgb, var(--lf-brand) 30%, var(--lf-b1));
+        background:color-mix(in srgb, var(--lf-brand) 5%, var(--lf-l2)); }
+      .lf-dag-col-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:0 2px; white-space:nowrap;
+        font-size:11px; font-weight:650; color:var(--lf-muted); }
+      .lf-parallel-tag { padding:1px 6px; border-radius:999px; color:var(--lf-brand); background:color-mix(in srgb, var(--lf-brand) 13%, transparent); font-size:10.5px; }
+      .lf-dag-col-nodes { display:flex; align-items:stretch; gap:8px; }
+      .lf-node-card { flex:1 1 0; min-width:176px; max-width:238px; display:flex; flex-direction:column; gap:7px; padding:9px 10px; text-align:left;
+        color:var(--lf-text); background:var(--lf-l1); border:1px solid var(--lf-b2); border-radius:10px; cursor:pointer; position:relative;
+        transition:border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+      .lf-dag-col-nodes.is-parallel .lf-node-card { min-width:196px; }
+      .lf-node-card:hover { background:var(--lf-l2); border-color:var(--lf-b1); }
+      .lf-node-card.is-selected { border-color:var(--lf-brand); background:color-mix(in srgb, var(--lf-brand) 5%, var(--lf-l1));
+        box-shadow:0 0 0 2px color-mix(in srgb, var(--lf-brand) 28%, transparent); }
+      .lf-node-card.is-gate { border-style:dashed; }
+      .lf-node-card.is-gate.is-selected { border-style:solid; }
+      .lf-node-top { display:flex; align-items:flex-start; gap:7px; }
+      .lf-node-index { width:22px; height:22px; flex:none; display:grid; place-items:center; border-radius:7px; background:var(--lf-l2);
+        border:1px solid var(--lf-b1); color:var(--lf-muted); font-size:10.5px; font-weight:700; font-variant-numeric:tabular-nums; }
+      .lf-node-title { flex:1 1 auto; min-width:0; font-size:12.5px; font-weight:650; line-height:1.4; overflow-wrap:anywhere; }
+      .lf-node-type-icon { color:var(--lf-muted); margin-top:2px; }
+      .lf-node-card.is-gate .lf-node-type-icon { color:var(--lf-warn); }
+      .lf-node-role { display:flex; align-items:center; gap:5px; flex-wrap:wrap; color:var(--lf-muted); font-size:11px; line-height:1.4; }
+      .lf-node-type-tag { padding:0 4px; border-radius:4px; background:var(--lf-l2); font-size:10px; }
+      .lf-node-foot { display:flex; align-items:center; gap:4px; flex-wrap:wrap; margin-top:auto; padding-top:6px; border-top:1px dashed var(--lf-b1); }
+      .lf-dag-connector { display:flex; align-items:center; justify-content:center; flex:none; width:18px; color:var(--lf-muted); opacity:.8; }
+
+      .lf-node-detail { padding:14px 16px; display:flex; flex-direction:column; gap:11px; }
+      .lf-node-detail .lf-section-head { margin-bottom:0; }
+      .lf-node-detail h3 { font-size:16px; overflow-wrap:anywhere; }
+      .lf-node-empty { display:flex; flex-direction:column; align-items:center; text-align:center; gap:8px; padding:22px 12px; }
+      .lf-node-empty-icon { width:48px; height:48px; display:grid; place-items:center; border-radius:14px; color:var(--lf-muted); background:var(--lf-l2); border:1px solid var(--lf-b1); }
+      .lf-node-empty h3 { font-size:15px; }
+      .lf-node-empty p { color:var(--lf-muted); font-size:12.5px; max-width:440px; }
+      .lf-kv-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px 12px; }
+      .lf-kv { min-width:0; padding:7px 9px; border-radius:8px; background:color-mix(in srgb, var(--lf-l2) 62%, transparent); border:1px solid var(--lf-b1); }
+      .lf-kv-wide { grid-column:1 / -1; }
+      .lf-kv-value { white-space:pre-wrap; overflow-wrap:anywhere; }
+      .lf-gate-result { display:flex; flex-direction:column; gap:8px; padding:10px 11px; border-radius:10px;
+        background:color-mix(in srgb, var(--lf-warn) 6%, var(--lf-bg)); border:1px solid color-mix(in srgb, var(--lf-warn) 30%, var(--lf-b1)); }
+      .lf-gate-result-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12.5px; }
+      .lf-gate-result .lf-kv { background:color-mix(in srgb, var(--lf-l1) 76%, transparent); }
+      .lf-error-card { display:flex; flex-direction:column; gap:6px; padding:10px 11px; border-radius:10px; color:var(--lf-error); font-size:12.5px;
+        background:color-mix(in srgb, var(--lf-error) 7%, var(--lf-bg)); border:1px solid color-mix(in srgb, var(--lf-error) 36%, var(--lf-b1)); }
+      .lf-error-card-head { display:flex; align-items:center; gap:6px; }
+      .lf-error-card pre { margin:0; padding:0; border:0; background:transparent; color:inherit; font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; max-height:230px; overflow:auto; }
+      .lf-error-note { display:flex; align-items:center; gap:5px; color:var(--lf-muted); font-size:11.5px; }
+      .lf-feedback-card { display:flex; flex-direction:column; gap:7px; padding:10px 11px; border-radius:10px;
+        background:color-mix(in srgb, var(--lf-warn) 7%, var(--lf-bg)); border:1px solid color-mix(in srgb, var(--lf-warn) 34%, var(--lf-b1)); }
+      .lf-feedback-head { display:flex; align-items:center; gap:6px; color:var(--lf-warn); font-size:12.5px; }
+      .lf-feedback-item { padding-left:2px; font-size:12.5px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .lf-feedback-meta { color:var(--lf-muted); font-size:11.5px; margin-bottom:2px; }
+      .lf-details { border:1px solid var(--lf-b1); border-radius:9px; background:var(--lf-bg); overflow:hidden; }
+      .lf-details summary { list-style-position:inside; cursor:pointer; padding:8px 10px; font-size:12.5px; font-weight:650; color:var(--lf-text); user-select:none; }
+      .lf-details summary:hover { background:var(--lf-l2); }
+      .lf-details-extra { color:var(--lf-muted); font-weight:500; }
+      .lf-details-body { padding:0 10px 10px; }
+      .lf-details-error { border-color:color-mix(in srgb, var(--lf-error) 32%, var(--lf-b1)); }
+      .lf-details-error summary { color:var(--lf-error); }
+      .lf-pre { margin:0; padding:10px 11px; border-radius:8px; border:1px solid var(--lf-b1); background:var(--lf-bg); color:var(--lf-text);
+        font-family:ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size:12px; line-height:1.6;
+        white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; max-height:340px; overflow:auto; tab-size:2; }
+      .lf-pre-error { color:var(--lf-error); border-color:color-mix(in srgb, var(--lf-error) 26%, var(--lf-b1)); }
+      .lf-output-block { display:flex; flex-direction:column; }
+      .lf-output-empty { padding:9px 10px; border-radius:8px; border:1px dashed var(--lf-b1); color:var(--lf-muted); font-size:12px; background:color-mix(in srgb, var(--lf-l2) 45%, transparent); }
+      .lf-node-artifacts { display:flex; flex-direction:column; gap:6px; }
+      .lf-node-artifact { display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:8px; border:1px solid var(--lf-b1); background:var(--lf-bg); }
+      .lf-node-artifact > .lf-icon { color:var(--lf-muted); }
+      .lf-node-artifact-main { flex:1 1 auto; min-width:0; }
+      .lf-node-artifact-name { font-size:12px; font-weight:650; overflow-wrap:anywhere; }
+
+      .lf-artifacts { display:flex; flex-direction:column; gap:11px; }
+      .lf-artifact-group { display:flex; flex-direction:column; gap:5px; }
+      .lf-artifact-group-title { display:flex; align-items:center; gap:5px; color:var(--lf-muted); font-size:10.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
+      .lf-artifact-item { display:flex; flex-direction:column; gap:6px; padding:8px 9px; border-radius:9px; border:1px solid var(--lf-b1); background:var(--lf-bg); min-width:0; }
+      .lf-artifact-final { border-color:color-mix(in srgb, var(--lf-brand) 42%, var(--lf-b1)); background:color-mix(in srgb, var(--lf-brand) 6%, var(--lf-bg)); }
+      .lf-artifact-top { display:flex; align-items:flex-start; gap:6px; min-width:0; }
+      .lf-artifact-top > .lf-icon { margin-top:2px; color:var(--lf-muted); }
+      .lf-artifact-name { flex:1 1 auto; min-width:0; font-size:12.5px; font-weight:650; line-height:1.45; overflow-wrap:anywhere; }
+      .lf-artifact-meta { display:flex; align-items:center; gap:5px; flex-wrap:wrap; color:var(--lf-muted); font-size:11px; line-height:1.45; }
+      .lf-artifact-node { display:inline-flex; align-items:center; gap:3px; min-width:0; max-width:100%; }
+      .lf-artifact-node span { overflow-wrap:anywhere; }
+      .lf-artifact-mime { overflow-wrap:anywhere; }
+      .lf-artifact-actions { display:flex; align-items:center; justify-content:flex-end; gap:5px; flex-wrap:wrap; }
+
+      .lf-timeline-head { margin-bottom:6px; }
+      .lf-timeline-limit { margin:0 0 3px; }
+      .lf-timeline-list { list-style:none; margin:0; padding:0; }
+      .lf-event { display:flex; align-items:flex-start; gap:7px; padding:7px 0; border-bottom:1px dashed var(--lf-b1); font-size:12px; }
+      .lf-event:last-child { border-bottom:0; padding-bottom:2px; }
+      .lf-event-time { flex:none; width:58px; padding-top:1px; color:var(--lf-muted); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .lf-event-icon { flex:none; margin-top:2px; }
+      .lf-event-body { flex:1 1 auto; min-width:0; }
+      .lf-event-kind { color:var(--lf-muted); font-size:10.5px; font-weight:650; line-height:1.45; }
+      .lf-event-node { font-weight:500; }
+      .lf-event-message { margin-top:1px; line-height:1.5; overflow-wrap:anywhere; word-break:break-word; }
+
+      .lf-runs { padding:16px 18px; }
+      .lf-table-wrap { width:100%; overflow-x:auto; }
+      .lf-table { width:100%; min-width:890px; border-collapse:collapse; font-size:12.5px; }
+      .lf-table th { padding:8px 8px; text-align:left; color:var(--lf-muted); font-size:11px; font-weight:650; white-space:nowrap; border-bottom:1px solid var(--lf-b1); }
+      .lf-table td { padding:10px 8px; vertical-align:middle; border-bottom:1px solid var(--lf-b1); }
+      .lf-table tbody tr:last-child td { border-bottom:0; }
+      .lf-table tbody tr:hover td { background:color-mix(in srgb, var(--lf-l2) 40%, transparent); }
+      .lf-table .lf-col-title { min-width:190px; max-width:330px; }
+      .lf-run-link { appearance:none; background:none; border:0; padding:0; margin:0; color:var(--lf-brand); font:inherit; font-weight:650; text-align:left; cursor:pointer; line-height:1.5; overflow-wrap:anywhere; }
+      .lf-run-link:hover { text-decoration:underline; text-underline-offset:2px; }
+      .lf-row-pending { display:inline-flex; align-items:center; gap:4px; margin-top:3px; color:var(--lf-warn); font-size:11px; font-weight:650; }
+      .lf-table-progress { display:flex; flex-direction:column; gap:4px; min-width:78px; }
+      .lf-table-progress-text { font-size:11.5px; color:var(--lf-muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+      .lf-provider-chips { display:flex; flex-wrap:wrap; gap:4px; }
+      .lf-provider-chip { display:inline-flex; padding:1px 5px; border-radius:4px; background:var(--lf-l2); border:1px solid var(--lf-b1); color:var(--lf-muted); font-size:10.5px; white-space:nowrap; }
+      .lf-row-actions { display:flex; align-items:center; gap:4px; white-space:nowrap; }
+      .lf-confirm-row td { padding:2px 8px 10px; background:transparent; }
+      .lf-confirm-row:hover td { background:transparent; }
+
+      .lf-settings { display:flex; flex-direction:column; gap:14px; }
+      .lf-settings-intro { padding:2px 4px 0; }
+      .lf-settings-intro h2 { font-size:20px; letter-spacing:-.01em; }
+      .lf-settings-intro p { margin-top:3px; color:var(--lf-muted); font-size:12.5px; }
+      .lf-settings-section { padding:16px 18px; }
+      .lf-settings-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px 14px; }
+      .lf-switch-list { display:flex; flex-direction:column; margin-top:14px; border-top:1px solid var(--lf-b1); }
+      .lf-switch-row { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; padding:11px 0; cursor:pointer; border-top:1px solid var(--lf-b1); }
+      .lf-switch-list > .lf-switch-row:first-child { border-top:0; }
+      .lf-switch-group > .lf-switch-row { border-top:1px solid var(--lf-b1); }
+      .lf-switch-row.is-disabled { opacity:.6; cursor:not-allowed; }
+      .lf-switch-text { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 1 auto; }
+      .lf-switch-label { font-size:13px; font-weight:650; line-height:1.45; color:var(--lf-text); }
+      .lf-switch-desc { font-size:12px; line-height:1.5; color:var(--lf-muted); }
+      .lf-switch-control { flex:none; display:inline-flex; margin-top:1px; }
+      .lf-switch-input { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+      .lf-switch-track { position:relative; display:block; width:38px; height:22px; border-radius:999px; background:var(--lf-idle); border:1px solid var(--lf-b1);
+        box-shadow:inset 0 1px 2px color-mix(in srgb, var(--lf-bg) 25%, transparent); transition:background .15s ease, border-color .15s ease; }
+      .lf-switch-thumb { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--lf-l1);
+        box-shadow:0 1px 2px color-mix(in srgb, var(--lf-bg) 34%, transparent); transition:transform .15s ease; }
+      .lf-switch-input:checked + .lf-switch-track { background:var(--lf-brand); border-color:var(--lf-brand); }
+      .lf-switch-input:checked + .lf-switch-track .lf-switch-thumb { transform:translateX(16px); }
+      .lf-switch-input:focus-visible + .lf-switch-track { outline:2px solid var(--lf-brand); outline-offset:2px; }
+      .lf-risk-note { display:flex; align-items:flex-start; gap:6px; padding:7px 9px; border-radius:7px; color:var(--lf-warn); font-size:11.5px; line-height:1.5;
+        background:color-mix(in srgb, var(--lf-warn) 8%, transparent); border:1px solid color-mix(in srgb, var(--lf-warn) 30%, var(--lf-b1)); }
+      .lf-risk-note .lf-icon { margin-top:2px; }
+      .lf-switch-group { padding-bottom:4px; }
+      .lf-switch-group > .lf-risk-note { margin:0 0 10px 0; }
+      .lf-note-box { display:flex; align-items:flex-start; gap:8px; margin-top:12px; padding:9px 11px; border-radius:9px; background:color-mix(in srgb, var(--lf-l2) 58%, transparent); border:1px solid var(--lf-b1); color:var(--lf-muted); }
+      .lf-note-box .lf-icon { margin-top:2px; }
+      .lf-note-label { font-size:11px; font-weight:650; margin-bottom:2px; }
+      .lf-mock-card { display:flex; align-items:flex-start; gap:9px; padding:10px 11px; margin-bottom:12px; border-radius:10px;
+        background:color-mix(in srgb, var(--lf-success) 6%, var(--lf-bg)); border:1px solid color-mix(in srgb, var(--lf-success) 28%, var(--lf-b1)); }
+      .lf-mock-icon { width:33px; height:33px; flex:none; display:grid; place-items:center; border-radius:9px; color:var(--lf-success); background:color-mix(in srgb, var(--lf-success) 12%, transparent); }
+      .lf-mock-title { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12.5px; }
+      .lf-mock-desc { margin-top:2px; color:var(--lf-muted); font-size:12px; }
+      .lf-provider-probe-hint { margin-bottom:9px; }
+      .lf-provider-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px; align-items:start; }
+      .lf-provider-card { display:flex; flex-direction:column; gap:9px; padding:12px 13px; border-radius:11px; background:var(--lf-bg); border:1px solid var(--lf-b1); min-width:0; }
+      .lf-provider-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+      .lf-provider-head h4 { font-size:13.5px; line-height:1.4; overflow-wrap:anywhere; }
+      .lf-provider-id { display:inline-block; margin-top:1px; color:var(--lf-muted); font-size:10.5px; font-family:ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; }
+      .lf-provider-badges { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+      .lf-provider-meta { display:flex; flex-direction:column; gap:3px; color:var(--lf-muted); font-size:11.5px; line-height:1.5; min-width:0; }
+      .lf-provider-meta strong { color:var(--lf-text); font-weight:600; }
+      .lf-provider-reason { color:var(--lf-warn); overflow-wrap:anywhere; }
+      .lf-provider-reason strong { color:inherit; }
+      .lf-provider-card .lf-switch-row { border-top:1px solid var(--lf-b1); border-bottom:1px solid var(--lf-b1); padding:8px 0; margin:0; align-items:center; }
+      .lf-provider-card .lf-switch-desc { display:none; }
+      .lf-provider-fields { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+      .lf-provider-fields > .lf-field:nth-child(3), .lf-provider-risk { grid-column:1 / -1; }
+      .lf-provider-risk { margin-top:1px; }
+      .lf-savebar { position:sticky; bottom:-1px; z-index:5; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 13px;
+        border-radius:12px; border:1px solid var(--lf-b1); background:var(--lf-l1);
+        box-shadow:0 -8px 24px color-mix(in srgb, var(--lf-text) 7%, transparent); }
+      .lf-save-status { display:inline-flex; align-items:center; gap:6px; color:var(--lf-muted); font-size:12.5px; }
+      .lf-save-status.is-dirty { color:var(--lf-warn); }
+      .lf-save-actions { display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-left:auto; }
+
+      .lf-modal-backdrop { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:20px; overflow-y:auto;
+        background:color-mix(in srgb, var(--lf-bg) 78%, transparent); backdrop-filter:blur(2px); }
+      .lf-modal { width:min(760px, calc(100vw - 28px)); max-height:calc(100vh - 28px); display:flex; flex-direction:column; min-height:0; overflow:hidden;
+        background:var(--lf-overlay); color:var(--lf-text); border:1px solid var(--lf-b2); border-radius:16px;
+        box-shadow:0 20px 64px color-mix(in srgb, var(--lf-text) 20%, transparent); }
+      .lf-modal-wide { width:min(980px, calc(100vw - 28px)); }
+      .lf-modal-head { flex:none; display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:16px 18px 13px; border-bottom:1px solid var(--lf-b1); }
+      .lf-modal-heading { min-width:0; }
+      .lf-modal-heading h2 { font-size:19px; line-height:1.35; overflow-wrap:anywhere; }
+      .lf-modal-sub { margin-top:3px; color:var(--lf-muted); font-size:12.5px; line-height:1.5; }
+      .lf-modal-body { flex:1 1 auto; min-height:0; overflow-y:auto; padding:14px 18px; display:flex; flex-direction:column; gap:12px; }
+      .lf-modal-foot { flex:none; display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; padding:12px 18px 14px; border-top:1px solid var(--lf-b1); }
+      .lf-create-form { display:flex; flex-direction:column; min-height:0; flex:1 1 auto; overflow:hidden; }
+      .lf-conversation-input { min-height:126px; }
+      .lf-goal-preview { display:flex; align-items:flex-start; gap:5px; color:var(--lf-muted); font-size:11.5px; line-height:1.5; overflow-wrap:anywhere; }
+      .lf-goal-preview .lf-icon { margin-top:2px; color:var(--lf-brand); }
+      .lf-form-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:start; }
+      .lf-radio-group { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+      .lf-radio-card { display:flex; align-items:flex-start; gap:8px; padding:9px 10px; border:1px solid var(--lf-b1); border-radius:10px; background:var(--lf-bg); cursor:pointer; min-width:0; }
+      .lf-radio-card:has(input:checked) { border-color:var(--lf-brand); background:color-mix(in srgb, var(--lf-brand) 7%, var(--lf-bg)); }
+      .lf-radio-card:has(input:disabled) { opacity:.6; cursor:not-allowed; }
+      .lf-radio-card input { margin:2px 0 0; accent-color:var(--lf-brand); flex:none; }
+      .lf-radio-title { display:block; font-size:12.5px; font-weight:650; line-height:1.45; }
+      .lf-radio-desc { display:block; margin-top:1px; color:var(--lf-muted); font-size:11.5px; line-height:1.45; }
+      .lf-check-list { display:flex; flex-direction:column; gap:9px; }
+      .lf-check { display:flex; align-items:flex-start; gap:8px; font-size:12.5px; line-height:1.5; cursor:pointer; }
+      .lf-check input { flex:none; margin:3px 0 0; accent-color:var(--lf-brand); }
+      .lf-check strong { display:block; font-weight:650; }
+      .lf-check-desc { display:block; color:var(--lf-muted); font-size:11.5px; }
+      .lf-check:has(input:disabled) { opacity:.6; cursor:not-allowed; }
+      .lf-create-foot { justify-content:space-between; }
+      .lf-foot-note { display:inline-flex; align-items:center; gap:6px; color:var(--lf-muted); font-size:11.5px; min-height:18px; }
+      .lf-create-actions { display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-left:auto; }
+      .lf-error-sub { margin-top:3px; font-size:11.5px; opacity:.9; }
+      .lf-preview-body { gap:10px; }
+      .lf-preview-meta { display:flex; align-items:center; gap:5px; flex-wrap:wrap; min-width:0; }
+      .lf-preview-path { color:var(--lf-muted); font-size:11px; min-width:0; overflow-wrap:anywhere; }
+      .lf-preview-content { min-height:120px; }
+      .lf-preview-pre { max-height:56vh; min-height:160px; }
+      .lf-preview-state { min-height:180px; display:flex; align-items:center; justify-content:center; gap:9px; color:var(--lf-muted); font-size:13px; }
+      .lf-preview-image-wrap { display:flex; align-items:center; justify-content:center; padding:8px; border-radius:10px; border:1px solid var(--lf-b1); background:var(--lf-bg); }
+      .lf-preview-image { display:block; max-width:100%; max-height:56vh; object-fit:contain; border-radius:6px; }
+      .lf-binary-note { display:flex; align-items:flex-start; gap:10px; padding:16px; border-radius:10px; border:1px dashed var(--lf-b1); background:var(--lf-bg); color:var(--lf-muted); font-size:12.5px; line-height:1.6; }
+      .lf-binary-note .lf-icon { margin-top:2px; }
+      .lf-binary-type { margin-top:3px; font-family:ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size:11.5px; }
+      .lf-binary-error { color:var(--lf-warn); border-color:color-mix(in srgb, var(--lf-warn) 34%, var(--lf-b1)); }
+      .lf-binary-note .lf-local-path { margin-top:8px; }
+      .lf-binary-note .lf-path { margin-top:2px; }
+      .lf-toast { position:fixed; right:22px; bottom:22px; z-index:1200; max-width:min(430px, calc(100vw - 28px)); display:flex; align-items:flex-start; gap:8px; padding:10px 11px;
+        border-radius:11px; background:var(--lf-overlay); color:var(--lf-text); border:1px solid var(--lf-b2); font-size:13px; line-height:1.5;
+        box-shadow:0 10px 36px color-mix(in srgb, var(--lf-text) 20%, transparent); animation:lfToastIn .18s ease-out; }
+      .lf-toast > .lf-icon { margin-top:2px; }
+      .lf-toast-success { border-color:color-mix(in srgb, var(--lf-success) 42%, var(--lf-b1)); }
+      .lf-toast-error { border-color:color-mix(in srgb, var(--lf-error) 46%, var(--lf-b1)); }
+      .lf-toast-text { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+      .lf-toast .lf-icon-only { flex:none; margin:-2px -3px -2px 0; }
+
+      @media (max-width:1179px) {
+        .lf-detail-grid { grid-template-columns:minmax(0, 1fr); }
+      }
+      @media (max-width:979px) {
+        .lf-root { padding:0 14px 16px; }
+        .lf-desk { grid-template-columns:minmax(0, 1fr); }
+        .lf-queue { position:static; }
+        .lf-queue-list { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:5px; }
+        .lf-queue-foot { margin-top:5px; }
+        .lf-loading-grid { grid-template-columns:1fr; }
+        .lf-skeleton-side { height:120px; }
+      }
+      @media (max-width:639px) {
+        .lf-root { padding:0 10px 12px; }
+        .lf-header { padding:12px 0 10px; gap:10px; }
+        .lf-title { font-size:18px; }
+        .lf-subtitle { font-size:11.5px; }
+        .lf-logo { width:38px; height:38px; border-radius:11px; }
+        .lf-header-actions { width:100%; gap:6px; }
+        .lf-header-actions .lf-btn-primary { flex:1 1 auto; }
+        .lf-local-badge { display:none; }
+        .lf-content { padding:11px 0 20px; }
+        .lf-card-pad, .lf-node-detail, .lf-settings-section, .lf-runs { padding:12px; }
+        .lf-run-head, .lf-approval { padding:12px; }
+        .lf-run-title-row h2 { font-size:17px; }
+        .lf-form-grid, .lf-radio-group { grid-template-columns:1fr; }
+        .lf-provider-fields { grid-template-columns:1fr; }
+        .lf-provider-fields > .lf-field:nth-child(3), .lf-provider-risk { grid-column:auto; }
+        .lf-provider-grid { grid-template-columns:1fr; }
+        .lf-approval-actions { align-items:stretch; flex-direction:column-reverse; }
+        .lf-approval-actions .lf-btn { width:100%; }
+        .lf-reject-panel .lf-approval-actions { flex-direction:column-reverse; }
+        .lf-modal-backdrop { padding:8px; align-items:flex-end; }
+        .lf-modal, .lf-modal-wide { width:calc(100vw - 16px); max-height:calc(100vh - 16px); border-radius:14px; }
+        .lf-modal-head, .lf-modal-body, .lf-modal-foot { padding-left:13px; padding-right:13px; }
+        .lf-modal-head { padding-top:13px; }
+        .lf-create-foot { align-items:stretch; }
+        .lf-create-actions { width:100%; justify-content:flex-end; }
+        .lf-savebar { align-items:stretch; }
+        .lf-save-actions { width:100%; }
+        .lf-save-actions .lf-btn { flex:1 1 auto; }
+        .lf-flow { gap:4px; }
+        .lf-flow-step { padding:6px 8px; font-size:11.5px; }
+        .lf-flow-arrow { display:none; }
+        .lf-empty { padding:30px 16px; }
+        .lf-empty h2 { font-size:20px; }
+        .lf-confirm-actions { width:100%; justify-content:flex-end; }
+        .lf-toast { right:10px; bottom:10px; max-width:calc(100vw - 20px); }
+        .lf-queue-list { grid-template-columns:1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .lf-spinner, .lf-skeleton, .lf-toast, .lf-dot-running, .lf-pill-brand .lf-dot { animation:none !important; }
+        .lf-btn, .lf-node-card, .lf-queue-item, .lf-progress-bar, .lf-queue-progress-bar, .lf-switch-track, .lf-switch-thumb, .lf-tab { transition:none !important; }
+        .lf-root { scroll-behavior:auto !important; }
+      }
+    `;
+
+    const CSS = CSS_BASE + CSS_LAYOUT;
+
+    function PanelIcon(props) {
+      const size = typeof props === 'number' ? props : ((props && (props.size || props.width)) || 18);
+      return h(Icon, { name: 'loop', size: size });
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'loopautogo' }, Page));
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist', id: 'loopautogo', order: 35,
+          label: () => (detectLang() === 'zh' ? PANEL_NAME : PANEL_NAME_EN),
+        }, PanelIcon));
+        // Follow the DSH host's language selection when the optional locale
+        // service is present; navigator.language remains the fallback.
+        try {
+          if (typeof ctx.inject === 'function') {
+            ctx.inject(['locale'], (sctx) => {
+              sctx.effect(() => {
+                let locale;
+                try { locale = sctx.get('locale'); } catch (_) { return undefined; }
+                if (!locale) return undefined;
+                const sync = () => {
+                  try {
+                    const snapshot = typeof locale.getSnapshot === 'function'
+                      ? locale.getSnapshot()
+                      : (typeof locale.getLocale === 'function' ? locale.getLocale() : null);
+                    const active = typeof snapshot === 'string' ? snapshot : (snapshot && typeof snapshot.active === 'string' ? snapshot.active : '');
+                    setHostLocale(active);
+                  } catch (_) {}
+                };
+                let unsubscribe = null;
+                try {
+                  if (typeof locale.subscribe === 'function') unsubscribe = locale.subscribe(sync);
+                } catch (_) {}
+                sync();
+                return () => {
+                  try { if (typeof unsubscribe === 'function') unsubscribe(); } catch (_) {}
+                  hostLocale = '';
+                };
+              }, 'loopautogo: follow host locale');
+            });
+          }
+        } catch (_) {}
+      },
+    };
+  },
+});

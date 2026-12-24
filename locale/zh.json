@@ -1,0 +1,9 @@
+{
+  "meta": {
+    "title": "loopautogo",
+    "description": "从对话生成多 Agent 编排任务，自动并行运行 Claude Code、Codex、OpenCode 等 CLI，在人工审核关口停下等待通过或退回返工，并收集最终产物。内嵌管理界面，可配置执行器、并发、超时、重试与审核流程。"
+  },
+  "panel": {
+    "title": "loopautogo"
+  }
+}
