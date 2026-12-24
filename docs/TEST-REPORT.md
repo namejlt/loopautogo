@@ -11,7 +11,8 @@
 > 覆盖 10 个内置模板、门禁 checklist/requireComment、自定义模板 CRUD/占位符/持久化/冻结快照与 RPC/工具权限。
 > 测试工程师独立报告 **80 tests / 80 pass / 0 fail / 0 skipped / 0 cancelled**，耗时约 18.1 s；
 > lead 第一轮全套 79/80，唯一失败是 `index.json` 尚固定在 0.1.0（发布流程的待刷新步骤，不是功能回归）。
-> 提交后重新生成 index.json 并复跑应为 80/80。
+> 提交 `1156b62` 后重新生成 index.json 并复跑：**80 tests / 80 pass / 0 fail / 0 skipped / 0 cancelled**，
+> lead 实测耗时约 **15.8 s**（退出码 0）。
 
 - 日期：2026-12-24
 - 环境：Windows，Node.js v26.15.1
