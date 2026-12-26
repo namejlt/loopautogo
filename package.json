@@ -1,6 +1,6 @@
 {
   "name": "dsh-loopautogo",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "loopautogo: conversation-launched multi-agent R&D orchestration for DeepSeek Harness with worktree isolation, checkpoints, live logs, structured auto-rework, conditional routing, reusable parameterized templates, human gates with evidence checklists and token budgets.",
   "keywords": [
     "deepseek-harness",

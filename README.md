@@ -2,11 +2,11 @@
 
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-%5E0.3.0--rc.5-2563eb)](https://github.com/namejlt/loopautogo#dsh-安装与发现)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0d9488.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.3.0-7c3aed)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.1-7c3aed)](CHANGELOG.md)
 
 > 把 DeepSeek 对话变成可隔离并行、可人工审核、可自动返工、可恢复的持续研发交付流程。
 
-`loopautogo` 是 DeepSeek Harness（DSH）原生本地 bundle，当前版本 **0.3.0**。
+`loopautogo` 是 DeepSeek Harness（DSH）原生本地 bundle，当前版本 **0.3.1**。
 产品名、工具名与界面入口保持 `loopautogo`；npm 包名遵循 DSH 生态常见的 `dsh-` 前缀，使用
 **`dsh-loopautogo`**（仓库仍为 `namejlt/loopautogo`）。这样在 npm/Git 安装和插件列表中能直接被
 识别为 DSH 插件，又不改变用户已经熟悉的工具与界面名称。
@@ -23,7 +23,30 @@
 > 图 2（功能示意，非界面截图）：Git worktree 隔离写者、串行合并锁、检查点、冲突现场保留以及
 > 审批成功后的原分支快进。
 
-真实运行证据与范围见 [VALIDATION.md](docs/VALIDATION.md)。
+真实运行证据、已知限制与逐项闭环见 [VALIDATION.md](docs/VALIDATION.md) 和
+[PRODUCTION_AUDIT.md](docs/PRODUCTION_AUDIT.md)。当前定位是**单用户、本地、可控仓库**的生产试点；
+不把 Git worktree、同机进程或本地 JSON 持久化宣称为企业多租户或安全沙箱。
+
+## 0.3.1 生产加固
+
+- **只读节点副本隔离并显式失败**：Git 模式下只读节点运行在一次性独立本地 clone 中（单分支、
+  `--no-hardlinks`、移除指向源仓库的 remote），不再使用与源仓库共享 git-dir 的 detached worktree；
+  非 Git `shared` 模式使用带文件清单指纹（路径/类型/大小/mtime）的一次性快照。上游输出可见，但节点收尾
+  会检查 Git 工作树（含 ignored）、HEAD/提交与 refs，或校验快照指纹；任何写入/提交/ref 变化都丢弃视图并
+  让节点以 `READ_ONLY_VIOLATION` 失败，且发生在 `revise` 返工分支之前。它防普通本地工具误写，**不是**
+  对抗恶意脚本直接访问源仓库路径的操作系统沙箱。
+- **返工保留并行成果**：人工退回与自动返工真正重置目标及全部下游节点，先把旧下游贡献从集成树移除，
+  再从回退后的状态重新执行；不相关的已合并写者仍被安全重放。重放失败先恢复集成树原 HEAD、不写审批
+  决定、不重置任务。多个节点合并时保存可审计的合并记录。
+- **并发、取消与审批竞态**：`maxParallel` 是跨独立运行共享的硬上限；同一 run 内按 ready 顺序启动，
+  不承诺轮转公平或无饥饿。暂停/继续、取消、重试、删除、审批/退回、自动返工与最终结算共享 per-run
+  临界区；待生效的取消会阻止调度新节点。取消先提交 cancelled 状态，再等待进程树关闭，因此并发退回或
+  自动返工不能把 cancelled 恢复成 running，也不能启动刚被重置的节点。
+- **失败计量与重试安全**：CLI 失败/超时但已报告 usage 的尝试仍计入预算；OpenCode 多步 usage 累加。条件
+  分支因上游失败被跳过时，手动重试会重新打开该分支并清理旧跳过产物。
+- **可清理、可诊断、可恢复**：显式 `deleteRun` 强制清理成功但未合入运行的私有 worktree/分支并聚合报告
+  清理失败（保留运行记录供重试）；最终报告表头与列数一致；原子写入只重试可恢复的锁错误，耗尽后保留旧
+  文件并显式失败；CLI `sessionId` 仅在同 provider 重试/返工时恢复，切换 provider 会清除旧绑定。
 
 ## 0.3.0 持续交付能力
 
@@ -38,7 +61,8 @@
 ### 并行隔离、检查点与冲突保留
 
 - 在 Git 仓库且 `workspaceMode:"auto"` 时，每个运行有独立集成分支与 worktree；每个写节点/脚本在
-  自己的 worktree、分支与 cwd 中执行；只读评审复用集成目录。
+  自己的 worktree、分支与 cwd 中执行；只读评审使用独立一次性 clone，能看到上游已合并输出，但其自身
+  git-dir 与 refs 不共享源仓库。非 Git `shared` 模式为只读节点创建带清单校验的一次性快照。
 - 节点完成在 run 级互斥锁内提交并合并到集成分支（`--no-ff` 保留节点提交）。记录 commit、分支、
   改动文件、`+insertions/-deletions` 和 checkpoint 事件。
 - 人工审核通过、所有节点成功后，自动将集成提交 **fast-forward 到原分支**；等待审核期间原项目
@@ -186,7 +210,7 @@ git+https://github.com/namejlt/loopautogo.git
 | 设置 | 默认 | 说明 |
 | --- | --- | --- |
 | `defaultProvider` | `auto` | 第一个启用且可用的真实 CLI，或显式 mock/CLI |
-| `maxParallel` | 2 | 1–8；运行实际并发 = min(全局, 计划 policy) |
+| `maxParallel` | 2 | 1–8；跨运行全局硬上限，实际并发 = min(全局, 计划 policy)；不承诺公平轮转 |
 | `nodeTimeoutSec` | 1800 | 10–7200；总执行超时，中止自建进程树 |
 | `maxAttempts` | 2 | 1–5；失败/超时自动重试，不占人工退回或自动返工预算 |
 | `workspaceMode` | `auto` | auto：Git 仓库用 worktree；shared：共享目录兼容模式 |
@@ -225,7 +249,8 @@ $DSH_HOME/loopautogo/
 - **RPC**：同源 `POST /api/loopautogo/rpc`，DSH admission + 回环 + Host/Origin 同源 + 非 cross-site +
   `x-loopautogo:1` + 512 KiB 上限；非回环远程访问拒绝。
 - **取消**：自建进程树终止并确认收尾，仍有 controller 时拒绝 retry/delete，防止旧进程写新产物目录。
-- **恢复/删除**：重载保留待审核和暂停状态；成功 run 删除时仅删除其自有 worktree/分支与产物，不删除原项目。
+- **恢复/删除**：重载保留待审核和暂停状态；显式删除会清理该 run 自有 worktree/分支与产物（包括成功但
+  未合入的私有结果），不删除原项目；清理失败则保留记录并返回错误供重试。
 - **预算 pause 不隐藏人工关口**：预算耗尽仍打开 ready gate；只有继续调度自动节点前才暂停。
 
 ## 开发与验证
@@ -236,15 +261,24 @@ node --test --test-reporter=spec test/*.test.js
 node scripts/build-market-index.mjs     # 代码提交后刷新索引
 ```
 
-2026-12-26 0.3 自动化：**92 / 92 通过**（含新增 11 项结构化/路由/worktree/预算/mock 流/RPC/参数化模板测试），
-详见 [VALIDATION.md](docs/VALIDATION.md) 与 [DESIGN.md](docs/DESIGN.md)。
+2026-12-26 0.3.1 自动化：**116 / 116 通过**（测试运行器实测；其中 `v04-hardening.test.js` 24 项），
+详见 [VALIDATION.md](docs/VALIDATION.md)、[PRODUCTION_AUDIT.md](docs/PRODUCTION_AUDIT.md) 与
+[DESIGN.md](docs/DESIGN.md)。
 发布规则见 [PUBLISHING.md](docs/PUBLISHING.md)，变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 已知限制
 
 - 隔离依赖 Git + clean HEAD；非 Git、到冲突或无法快进时明确回退或保留现场，不实现自动冲突解决/强制推送。
+- 只读副本、写者 worktree 和本地脚本进程都不是操作系统安全沙箱；同用户恶意脚本仍可能直接改写源仓库、
+  网络或凭据。需要抗恶意执行时应在独立 OS 账户/容器/受管 runner 中运行并限制挂载与网络。
+- `maxParallel` 只限制全局同时运行节点数，不提供跨 run 的公平轮转或饥饿上界；长 run 的 ready 节点可能
+  先占满刚释放的名额。需要严格公平时当前版本不适用。
 - 并行写节点各自隔离，但合并顺序为完成顺序；存在语义冲突（不同文件但相互依赖）仍由评审/人工发现。
 - 自动返工仅基于结构化 `feedbackTo` 与有限上限；不会代替人工验收，也不会无限循环优化。
+- 定位仍是单机本地编排器：尚未实现跨主机 worker 租约/fencing、外部副作用幂等账本、绑定提交 SHA 的
+  独立合并审批以及多租户强隔离；无人值守运行前应先在目标仓库以小规模、可回滚任务验收。
+- **生产使用边界**：无人值守的全自动合并只适合有评审关口、可回滚提交且外部副作用可控的任务；
+  需要独立网络/凭据隔离、审计不可抵赖或高可用队列时，不要把本插件直接当作受管执行平面。
 - 未实现多用户/远程执行器/团队配额/知识库/MCP 策略中心/图形化模板画布；当前专注本地持续交付底座。
 - 0.3 实机 UI 与自动化已验证；真实 Codex 0.3 小任务因本机第三方 CC Switch 上游账号全部不可用（503）
   无法完成模型生成，0.2.1 的真实 Codex 世界地图与契约收集证据仍保留在验证记录；这不是代码回退。

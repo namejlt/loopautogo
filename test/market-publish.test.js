@@ -14,7 +14,7 @@ test('loopautogo package exposes DSH bundle, client, marketplace metadata and ma
   const pkg = await readJson('package.json');
   assert.equal(pkg.name, 'dsh-loopautogo');
   assert.notEqual(pkg.private, true);
-  assert.equal(pkg.version, '0.3.0');
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.5');
@@ -39,6 +39,7 @@ test('loopautogo package exposes DSH bundle, client, marketplace metadata and ma
 });
 
 test('build-market-index emits a DSH format-1 Git-pinned index with matching icon and version', async () => {
+  const pkg = await readJson('package.json');
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'loopautogo-index-test-'));
   try {
     const out = path.join(tmp, 'index.json');
@@ -57,7 +58,7 @@ test('build-market-index emits a DSH format-1 Git-pinned index with matching ico
     const svg = Buffer.from(plugin.icon.split(',')[1], 'base64').toString('utf8');
     assert.match(svg, /^<svg\b/);
     const version = plugin.versions[0];
-    assert.equal(version.version, '0.3.0');
+    assert.equal(version.version, pkg.version);
     assert.equal(version.publishTimestamp, 1700000000);
     assert.deepEqual(version.engines, { dsh: '^0.3.0-rc.5' });
     assert.deepEqual(version.source, { type: 'git', url: 'https://github.com/namejlt/loopautogo', commit });

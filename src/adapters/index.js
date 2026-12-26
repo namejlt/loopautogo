@@ -134,14 +134,22 @@ export async function runAgentProvider({ provider, prompt, workspace, artifactDi
     signal,
     onStdout, onStderr, onActivity, onSpawn,
   });
-  if (signal?.aborted) throw signal.reason ?? abortError();
   const durationMs = Date.now() - started;
-  if (proc.stdoutOverflow) {
-    throw new LoopAutoGoError('CLI 标准输出超过 8 MiB 上限，已停止解析', { code: 'OUTPUT_LIMIT' });
-  }
   const cleanedStdout = stripAnsi(proc.stdout);
   const cleanedStderr = stripAnsi(proc.stderr).slice(-8000);
   const parsed = parseProviderOutput(provider, cleanedStdout);
+  const withUsage = (error) => {
+    // Even a failed/aborted/overlong process may already have reported real
+    // token usage. Preserve it so the engine can bill the attempt and enforce
+    // its budget gate before scheduling more work.
+    error.usage = parsed.usage ?? null;
+    error.rawStdout = cleanedStdout.slice(-4000);
+    return error;
+  };
+  if (signal?.aborted) throw withUsage(signal.reason ?? abortError());
+  if (proc.stdoutOverflow) {
+    throw withUsage(new LoopAutoGoError('CLI 标准输出超过 8 MiB 上限，已停止解析', { code: 'OUTPUT_LIMIT' }));
+  }
   const failed = proc.code !== 0 || !parsed.ok;
   if (failed) {
     const parts = [];
@@ -149,9 +157,8 @@ export async function runAgentProvider({ provider, prompt, workspace, artifactDi
     if (parsed.error) parts.push(parsed.error);
     if (proc.code === 0 && !parsed.terminal) parts.push('协议未返回成功终态事件（可能是协议中断或输出格式不匹配）');
     if (cleanedStderr.trim()) parts.push(`stderr 尾部：\n${cleanedStderr.trim().slice(-1600)}`);
-    const error = new LoopAutoGoError(parts.join('\n') || `${provider} 执行失败`, { code: proc.code === 0 ? 'PROTOCOL_ERROR' : 'CLI_FAILED' });
+    const error = withUsage(new LoopAutoGoError(parts.join('\n') || `${provider} 执行失败`, { code: proc.code === 0 ? 'PROTOCOL_ERROR' : 'CLI_FAILED' }));
     error.stderr = cleanedStderr;
-    error.rawStdout = cleanedStdout.slice(-4000);
     throw error;
   }
   return {
@@ -312,9 +319,12 @@ function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir,
     // selected headless profile's own model route. Do not inject an invalid flag.
     stdinText = prompt;
   }
-  const allArgs = [...resolved.baseArgs, ...args];
+  // commandFor() prepends the interpreter/entry base arguments exactly once.
+  // Keeping them out of `args` prevents `node codex.js codex.js exec ...`
+  // and duplicate DSH launcher arguments at runtime.
+  const allArgs = [...args];
   if (resolved.wrapper) {
-    const safe = allArgs.every((arg) => /^[A-Za-z0-9_./:=@+-]+$/.test(arg));
+    const safe = [...resolved.baseArgs, ...allArgs].every((arg) => /^[A-Za-z0-9_./:=@+-]+$/.test(arg));
     if (!safe) {
       throw new LoopAutoGoError(`${PROVIDER_LABELS[id]} 仅解析到 Windows .cmd 包装器，无法安全传递参数。请在设置中指定原生可执行文件。`, { code: 'UNSAFE_WRAPPER' });
     }
@@ -453,12 +463,26 @@ function parseOpencode(lines) {
     if ((type === 'step_finish' || part.type === 'step_finish') && part.reason !== undefined) {
       reason = String(part.reason);
       if (reason && reason !== 'tool-calls') terminal = true;
-      if (part.tokens) usage = part.tokens;
+      if (part.tokens) usage = accumulateUsage(usage, part.tokens);
     }
   }
   text = stripAnsi(text).trim();
   if (isError && !error) error = 'OpenCode returned an error event';
   return { ok: terminal && !isError && Boolean(text), text, error, terminal, usage, reason, noise, ...(sessionId ? { sessionId } : {}) };
+}
+
+function accumulateUsage(current, next) {
+  if (!next || typeof next !== 'object') return current;
+  if (!current) return structuredClone(next);
+  const merged = { ...current };
+  for (const [key, value] of Object.entries(next)) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      merged[key] = (typeof current[key] === 'number' ? current[key] : 0) + value;
+    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      merged[key] = accumulateUsage(current[key], value);
+    }
+  }
+  return merged;
 }
 
 function parseDsh(lines) {

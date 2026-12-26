@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createRpcHandler } from '../src/bridge.js';
 import { createLoopAutoGoTool } from '../src/tool.js';
 import { withSandbox, waitForRun } from './helpers.js';
+import { PRODUCT_VERSION } from '../src/version.js';
 
 test('v0.3 RPC exposes metrics/diagnostics, template params/version and enforces checklist evidence', async () => {
   await withSandbox({ settings: { defaultProvider: 'mock', mockDelayMs: 8, autoReworkMax: 0, maxTokensPerRun: 0 } }, async ({ engine, workspace }) => {
@@ -78,7 +79,7 @@ test('v0.3 RPC exposes metrics/diagnostics, template params/version and enforces
       assert.ok(result.value.traceId);
       assert.equal(result.value.status, 'succeeded');
       assert.equal(result.value.product, 'loopautogo');
-      assert.equal(result.value.version, '0.3.0');
+      assert.equal(result.value.version, PRODUCT_VERSION);
       assert.ok(!JSON.stringify(result.value).includes('读者=验收人'), 'diagnostics must not dump prompts/content');
       result = await rpc('diagnostics', {});
       assert.equal(result.status, 200);

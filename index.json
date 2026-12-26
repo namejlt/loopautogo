@@ -75,12 +75,12 @@
       },
       "versions": [
         {
-          "version": "0.3.0",
-          "publishTimestamp": 1798257279,
+          "version": "0.3.1",
+          "publishTimestamp": 1798264523,
           "source": {
             "type": "git",
             "url": "https://github.com/namejlt/loopautogo",
-            "commit": "5d837b25409b4138ec6cec4a4bddd4ad0bbbfa9f"
+            "commit": "2591cfe3dfd3115a4d98b5aac0a0793f809694c1"
           },
           "engines": {
             "dsh": "^0.3.0-rc.5"

@@ -77,35 +77,38 @@ export class JsonStore {
   }
 }
 
-async function writeAtomic(file, text) {
+export async function writeAtomic(file, text, options = {}) {
   const dir = path.dirname(file);
   await fs.mkdir(dir, { recursive: true });
   const temp = path.join(dir, `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   await fs.writeFile(temp, text, 'utf8');
   try {
-    await renameWithRetry(temp, file);
+    await renameWithRetry(temp, file, options);
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => {});
     throw error;
   }
 }
 
-async function renameWithRetry(from, to) {
+async function renameWithRetry(from, to, { renameImpl = fs.rename, retryDelays = [25, 50, 100, 200, 400] } = {}) {
   let last;
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < retryDelays.length + 1; i += 1) {
     try {
-      await fs.rename(from, to);
+      await renameImpl(from, to);
       return;
     } catch (error) {
       last = error;
       if (!['EPERM', 'EACCES', 'EBUSY'].includes(error?.code)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 25 * (i + 1)));
+      if (i < retryDelays.length) await new Promise((resolve) => setTimeout(resolve, retryDelays[i]));
     }
   }
-  // On Windows some antivirus/indexer locks cause rename to fail briefly.
-  await fs.copyFile(from, to);
-  await fs.rm(from, { force: true });
-  if (!last) throw new Error('atomic rename failed');
+  // Never fall back to copyFile directly onto the live path: a crash or full
+  // disk mid-copy would leave half a JSON document in place. Exhausting the
+  // retries is a visible write failure; the old target stays untouched and the
+  // sibling temp file is removed by writeAtomic.
+  const wrapped = new Error(`原子写入失败：目标文件可能被其他进程占用（${last?.code ?? 'UNKNOWN'}）；未覆盖原文件，请重试：${to}`, { cause: last });
+  wrapped.code = 'ATOMIC_WRITE_FAILED';
+  throw wrapped;
 }
 
 export function safeJoin(root, relative) {

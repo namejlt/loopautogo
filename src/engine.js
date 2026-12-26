@@ -19,6 +19,7 @@ import { LoopAutoGoError, abortError, timeoutError, asLoopAutoGoError } from './
 import { WorkspaceManager } from './workspace-manager.js';
 import { emptyMetrics, normalizeUsage, addUsage, classifyFailure } from './budget.js';
 import { parseStructuredResult, normalizeResultRoute } from './result-protocol.js';
+import { PRODUCT_VERSION } from './version.js';
 
 const execFileAsync = promisify(execFile);
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
@@ -49,6 +50,8 @@ export class OrchestratorEngine {
     this.controllers = new Map();
     this._ticking = new Set();
     this._tickAgain = new Set();
+    this._gateQueues = new Map();
+    this._cancelRequested = new Set();
     this._recoverAuto = [];
     this.disposed = false;
     this.ready = this._init().then(() => {
@@ -468,13 +471,51 @@ export class OrchestratorEngine {
 
   async control(runId, op) {
     await this.ready;
-    const run = this.runs.get(runId);
-    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
-    if (op === 'pause') return this._pause(run);
-    if (op === 'resume') return this._resume(run);
-    if (op === 'cancel') return this._cancel(run);
-    if (op === 'retry') return this._retryRun(run);
-    throw new LoopAutoGoError(`未知控制操作：${op}`, { code: 'INVALID_OPERATION' });
+    if (!['pause', 'resume', 'cancel', 'retry'].includes(op)) {
+      throw new LoopAutoGoError(`未知控制操作：${op}`, { code: 'INVALID_OPERATION' });
+    }
+    if (op === 'cancel') {
+      let entries = [];
+      let snapshot;
+      // State transition and gate decisions share one per-run critical section.
+      // Process termination is awaited after releasing it, so a controller that
+      // is itself queued behind cancel can finish without deadlocking.
+      this._cancelRequested.add(runId);
+      try {
+        snapshot = await this._withGateLock(runId, async () => {
+          const run = this.runs.get(runId);
+          if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+          entries = this._controllerEntries(run.id);
+          return this._cancelLocked(run);
+        });
+      } finally {
+        this._cancelRequested.delete(runId);
+      }
+      for (const entry of entries) entry.controller.abort(abortError('用户取消了运行'));
+      this._wakeWaitingRuns(runId);
+      if (entries.length) {
+        // Keep ownership until the tree is confirmed closed. taskkill can take
+        // noticeably longer under CPU pressure; deleting/retrying early would
+        // race the previous process and artifact directory.
+        const settled = await this._awaitControllerEntries(entries, 10000);
+        if (!settled) {
+          await this._withGateLock(runId, async () => {
+            const run = this.runs.get(runId);
+            if (!run) return;
+            this._pushEvent(run, 'log', '取消信号已发出，但仍有子进程尚未确认退出；请等待其结束后再重试或删除');
+            await this._persistRun(run);
+          }).catch(() => {});
+        }
+      }
+      return snapshot;
+    }
+    return this._withGateLock(runId, async () => {
+      const run = this.runs.get(runId);
+      if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+      if (op === 'pause') return this._pause(run);
+      if (op === 'resume') return this._resume(run);
+      return this._retryRun(run);
+    });
   }
 
   async createCheckpoint(runId, label = 'manual') {
@@ -494,7 +535,7 @@ export class OrchestratorEngine {
     if (!runId) {
       const providers = await this.detectProviders(false);
       const payload = {
-        generatedAt: this.now(), product: 'loopautogo', version: '0.3.0',
+        generatedAt: this.now(), product: 'loopautogo', version: PRODUCT_VERSION,
         metrics: this.getMetrics(),
         providers: providers.map((item) => ({ id: item.id, installed: item.installed, enabled: item.enabled, available: item.available, version: item.version, source: item.source, reason: item.reason })),
         settings: {
@@ -513,7 +554,7 @@ export class OrchestratorEngine {
     const run = this.runs.get(runId);
     if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
     const payload = {
-      generatedAt: this.now(), product: 'loopautogo', version: '0.3.0', traceId: run.traceId ?? run.id,
+      generatedAt: this.now(), product: 'loopautogo', version: PRODUCT_VERSION, traceId: run.traceId ?? run.id,
       runId: run.id, title: run.title, status: run.status, template: run.template,
       metrics: run.metrics ?? emptyMetrics(), diagnostics: (run.diagnostics ?? []).slice(-80),
       workspace: run.workspaceInfo ?? { mode: 'shared', available: false }, checkpoints: run.checkpoints ?? [],
@@ -576,7 +617,7 @@ export class OrchestratorEngine {
     return structuredClone(run);
   }
 
-  async _cancel(run) {
+  async _cancelLocked(run) {
     if (TERMINAL.has(run.status)) {
       throw new LoopAutoGoError('运行已经结束，不能取消', { code: 'INVALID_STATE', status: 409 });
     }
@@ -597,18 +638,6 @@ export class OrchestratorEngine {
     run.updatedAt = at;
     this._pushEvent(run, 'run/cancelled', '用户取消了运行；在途子进程已收到终止信号');
     await this._persistRun(run);
-    const entries = this._controllerEntries(run.id);
-    for (const entry of entries) entry.controller.abort(abortError('用户取消了运行'));
-    if (entries.length) {
-      // Keep ownership until the tree is confirmed closed. taskkill can take
-      // noticeably longer under CPU pressure; an early return would let a
-      // retry/delete race the previous process and artifact directory.
-      const settled = await this._awaitControllerEntries(entries, 10000);
-      if (!settled) {
-        this._pushEvent(run, 'log', '取消信号已发出，但仍有子进程尚未确认退出；请等待其结束后再重试或删除');
-        await this._persistRun(run);
-      }
-    }
     return structuredClone(run);
   }
 
@@ -619,8 +648,15 @@ export class OrchestratorEngine {
     if (this._controllerEntries(run.id).length) {
       throw new LoopAutoGoError('上一轮的子进程仍在退出，请稍后再重试', { code: 'RUN_STOPPING', status: 409 });
     }
-    for (const node of Object.values(run.nodes)) {
-      if (node.status === 'failed' || node.status === 'cancelled') {
+    for (const [nodeId, node] of Object.entries(run.nodes)) {
+      if (node.status === 'failed' || node.status === 'cancelled' || node.status === 'skipped') {
+        this._deactivateNodeArtifacts(run, nodeId);
+        node.artifacts = [];
+        if (node.status === 'skipped') {
+          // A skipped history entry describes a routing decision, not an
+          // execution. Drop it so a re-evaluation does not duplicate it.
+          node.history = (node.history ?? []).filter((entry) => entry.status !== 'skipped');
+        }
         node.status = 'pending';
         this._clearNodeForReplay(node);
       }
@@ -686,6 +722,8 @@ export class OrchestratorEngine {
     delete node.liveOutput;
     delete node.liveStderr;
     delete node.workspace;
+    delete node.reason;
+    delete node.interrupted;
   }
 
   async _tick(runId) {
@@ -698,7 +736,7 @@ export class OrchestratorEngine {
     try {
       const run = this.runs.get(runId);
       if (!run) return;
-      if (!TERMINAL.has(run.status) && run.status !== 'paused') {
+      if (!TERMINAL.has(run.status) && run.status !== 'paused' && !this._cancelRequested.has(runId)) {
         const maxTokens = Number(run.policy?.maxTokensPerRun ?? this.settings.maxTokensPerRun ?? 0);
         const usedTokens = Number(run.metrics?.tokens?.total ?? 0);
         const budgetStopped = maxTokens > 0 && usedTokens >= maxTokens && run.budgetOverride !== true;
@@ -713,7 +751,12 @@ export class OrchestratorEngine {
         const autoReady = ready.filter((def) => def.type !== 'human_gate'
           && run.nodes[def.id]?.status === 'pending');
         let active = Object.values(run.nodes).filter((node) => node.status === 'running').length;
-        const cap = Math.max(1, Math.min(Number(this.settings.maxParallel) || 2, Number(run.policy?.maxParallel) || 2));
+        const globalCap = Math.max(1, Number(this.settings.maxParallel) || 2);
+        const localCap = Math.max(1, Math.min(globalCap, Number(run.policy?.maxParallel) || globalCap));
+        let globalActive = 0;
+        for (const other of this.runs.values()) {
+          globalActive += Object.values(other.nodes ?? {}).filter((node) => node.status === 'running').length;
+        }
         if (budgetStopped && active === 0 && autoReady.length > 0) {
           const at = this.now();
           run.status = 'paused';
@@ -726,9 +769,10 @@ export class OrchestratorEngine {
           return;
         }
         for (const def of autoReady) {
-          if (active >= cap || budgetStopped) break;
+          if (active >= localCap || globalActive >= globalCap || budgetStopped) break;
           this._startNode(run, def);
           active += 1;
+          globalActive += 1;
         }
       }
       await this._refreshStatus(run);
@@ -1029,6 +1073,17 @@ export class OrchestratorEngine {
         node.provider = provider;
         const history = node.history.at(-1);
         if (history && history.status === 'running') history.provider = provider;
+        // A saved provider session is valid only for the provider that created
+        // it. After an explicit switch or automatic fallback, never hand one
+        // vendor's opaque ID to another; discard it so the new attempt starts
+        // a clean session and the eventual result records the new binding.
+        const resumableSessionId = node.sessionId && node.sessionProvider === provider
+          ? node.sessionId
+          : undefined;
+        if (node.sessionId && !resumableSessionId) {
+          node.sessionId = null;
+          node.sessionProvider = null;
+        }
         const dependencyOutputs = this._dependencyOutputs(run, def);
         const prompt = buildNodePrompt({
           workflow: run.workflow,
@@ -1045,7 +1100,7 @@ export class OrchestratorEngine {
           provider, prompt, workspace: nodeWorkspace, artifactDir, node, nodeDef: def,
           attempt, goal: run.goal, signal: controller.signal, settings: this.settings, registry: this.registry,
           onStdout: (chunk) => onChunk(chunk, false), onStderr: (chunk) => onChunk(chunk, true),
-          onActivity, onSpawn: onActivity, resumeSessionId: node.sessionId ?? undefined,
+          onActivity, onSpawn: onActivity, resumeSessionId: resumableSessionId,
         });
       }
       if (!this._isLive(run, nodeId, attempt)) return;
@@ -1055,7 +1110,10 @@ export class OrchestratorEngine {
       node.provider = result.provider ?? node.provider;
       node.model = result.model ?? '';
       node.usage = result.usage ?? null;
-      if (result.sessionId) node.sessionId = result.sessionId;
+      if (result.sessionId) {
+        node.sessionId = result.sessionId;
+        node.sessionProvider = node.provider;
+      }
       const usage = normalizeUsage(result.usage, node.prompt ?? '', result.text ?? '');
       run.metrics ??= emptyMetrics();
       addUsage(run.metrics, nodeId, usage);
@@ -1068,12 +1126,28 @@ export class OrchestratorEngine {
       node.route = parsed?.route ?? [];
       await this._collectNodeArtifacts(run, def, node, attempt, artifactDir, result, nodeWorkspace);
       if (!this._isLive(run, nodeId, attempt)) return;
+      if (def.workspaceAccess === 'read') {
+        // Validate and dispose the read view before any revise/auto-rework
+        // shortcut can return. Otherwise a read node asking for rework could
+        // write into its snapshot without ever reaching the violation check.
+        const readRecord = await this.workspaces.finishNode(run, def, { failed: false });
+        if (!this._isLive(run, nodeId, attempt)) return;
+        if (readRecord?.readOnlyViolation) {
+          this._pushEvent(run, 'node/readonly_violation', `只读节点试图修改工作区，改动已丢弃：${def.title}`, {
+            nodeId, attempt, data: { files: readRecord.files ?? [] },
+          });
+          throw new LoopAutoGoError(`只读节点修改了工作区，已丢弃全部改动：${(readRecord.files ?? []).slice(0, 8).join('、') || '工作区状态变化'}`, { code: 'READ_ONLY_VIOLATION' });
+        }
+      }
       if (parsed?.verdict === 'revise') {
         const handled = await this._maybeAutoRework(run, def, node, parsed);
         if (handled) {
           await this._persistRun(run);
           return;
         }
+        // Cancel may win while waiting for the per-run critical section. Never
+        // merge or mark a cancelled/replayed attempt successful afterwards.
+        if (!this._isLive(run, nodeId, attempt)) return;
       }
       if (parsed?.verdict === 'fail') {
         throw new LoopAutoGoError(`自动评审判定失败：${parsed.summary || '节点报告 fail，请查看结构化结果与检查项'}`, { code: 'AGENT_REPORTED_FAILURE' });
@@ -1082,6 +1156,12 @@ export class OrchestratorEngine {
         throw new LoopAutoGoError(`自动执行请求人工裁决：${parsed.summary || '请在人工关口检查输出后决定'}`, { code: 'AGENT_REQUESTED_HUMAN' });
       }
       const mergeRecord = await this.workspaces.finishNode(run, def, { failed: false });
+      if (mergeRecord?.readOnlyViolation) {
+        this._pushEvent(run, 'node/readonly_violation', `只读节点试图修改工作区，改动已丢弃：${def.title}`, {
+          nodeId, attempt, data: { files: mergeRecord.files ?? [] },
+        });
+        throw new LoopAutoGoError(`只读节点修改了工作区，已丢弃全部改动：${(mergeRecord.files ?? []).slice(0, 8).join('、') || '工作区状态变化'}`, { code: 'READ_ONLY_VIOLATION' });
+      }
       if (mergeRecord) node.checkpoint = mergeRecord;
       if (mergeRecord?.conflict) {
         run.checkpoints ??= [];
@@ -1126,6 +1206,18 @@ export class OrchestratorEngine {
       if (!this._isLive(run, nodeId, attempt)) return;
       const message = clip(redactSecrets(error?.message ?? String(error)), MAX_ERROR);
       const ended = this.now();
+      if (error && Object.prototype.hasOwnProperty.call(error, 'usage')) {
+        // Failed, timed-out and protocol-invalid attempts still consume real
+        // provider tokens. Adapters attach reported usage (or null) when the
+        // process produced output; fall back to a conservative estimate.
+        const failedUsage = normalizeUsage(error.usage, node.prompt ?? '', error.rawStdout ?? '');
+        run.metrics ??= emptyMetrics();
+        addUsage(run.metrics, nodeId, failedUsage);
+        node.usage = error.usage ?? null;
+        node.metrics = failedUsage;
+        node.tokenUsage = failedUsage;
+        run.usage = run.metrics.tokens;
+      }
       run.diagnostics ??= [];
       run.diagnostics.push({
         at: ended, nodeId, attempt, kind: classifyFailure(error), code: error?.code ?? 'ERROR',
@@ -1173,6 +1265,17 @@ export class OrchestratorEngine {
       try { resolveDone?.(); } catch {}
       if (this.controllers.get(key) === entry) this.controllers.delete(key);
       if (!this.disposed) queueMicrotask(() => this._tick(runId));
+      this._wakeWaitingRuns(runId);
+    }
+  }
+
+  /** A slot may have opened in another run; wake schedulers waiting on the global cap. */
+  _wakeWaitingRuns(excludeRunId = null) {
+    if (this.disposed) return;
+    for (const other of this.runs.values()) {
+      if (other.id === excludeRunId || TERMINAL.has(other.status) || other.status === 'paused') continue;
+      if (!Object.values(other.nodes ?? {}).some((node) => node.status === 'pending')) continue;
+      queueMicrotask(() => this._tick(other.id));
     }
   }
 
@@ -1182,6 +1285,18 @@ export class OrchestratorEngine {
   }
 
   async _maybeAutoRework(run, def, node, parsed) {
+    const runId = run.id;
+    const attempt = node.attempt;
+    return this._withGateLock(runId, async () => {
+      // The scheduler/control state may have changed while this task waited
+      // for the critical section (cancel, retry, delete or unload).
+      if (this.disposed || this.runs.get(runId) !== run || TERMINAL.has(run.status)
+        || !this._isLive(run, def.id, attempt)) return false;
+      return this._maybeAutoReworkLocked(run, def, node, parsed);
+    });
+  }
+
+  async _maybeAutoReworkLocked(run, def, node, parsed) {
     const currentHistory = node.history?.at(-1);
     if (currentHistory && currentHistory.attempt === node.attempt) {
       currentHistory.structuredResult = parsed;
@@ -1218,11 +1333,32 @@ export class OrchestratorEngine {
     const findings = (parsed.findings ?? []).map((item) => `- [${item.severity || 'medium'}] ${item.title || '问题'}${item.evidence ? ` — ${item.evidence}` : ''}${item.suggestion ? `；建议：${item.suggestion}` : ''}`).join('\n');
     const comment = `${parsed.summary || '自动审查要求修订'}${findings ? `\n${findings}` : ''}`.slice(0, 4000);
     const resetIds = new Set([targetId, ...descendantsOf(targetId, defsById)]);
-    if ([...resetIds].some((id) => ['running', 'waiting_approval'].includes(run.nodes[id]?.status) && id !== def.id)) {
-      run.diagnostics.push({ at, nodeId: def.id, attempt: node.attempt, kind: 'review', code: 'REWORK_BUSY', message: '返工范围内仍有并行节点在执行，已保留结果；请稍后重试或人工退回。' });
-      return false;
+    const busyIds = Object.entries(run.nodes)
+      .filter(([id, item]) => id !== def.id && ['running', 'waiting_approval'].includes(item.status)
+        && (resetIds.has(id) || run.workspaceInfo?.available))
+      .map(([id]) => id);
+    if (busyIds.length) {
+      run.diagnostics.push({ at, nodeId: def.id, attempt: node.attempt, kind: 'review', code: 'REWORK_BUSY', message: `返工范围内或共享工作区仍有并行节点在执行（${busyIds.join('、')}），本次判定失败关闭，等待重试；未修改集成分支。` });
+      this._pushEvent(run, 'review/auto-rework-busy', `并行节点仍在执行，无法安全回退工作区；请待其结束后重试：${def.title}`, {
+        nodeId: def.id, attempt: node.attempt, data: { target: targetId, busyIds },
+      });
+      // Returning false here used to let a state-changing reviewer continue to
+      // "succeeded".  With no downstream human gate that made a revise verdict
+      // finalize as a successful delivery while the requested rework was never
+      // applied.  Fail closed instead: the attempt is retryable by Node retry
+      // policy or by an explicit run retry after the parallel work has settled.
+      throw new LoopAutoGoError('自动返工暂不可用：并行节点仍在执行，无法安全回退工作区。请待其结束后重试本节点。', { code: 'REWORK_BUSY' });
     }
-    if (run.workspaceInfo?.available) await this.workspaces.rewindToNode(run, targetId).catch(() => false);
+    if (run.workspaceInfo?.available) {
+      try {
+        await this.workspaces.rewindToNode(run, targetId, resetIds);
+      } catch (error) {
+        const message = redactSecrets(error?.message ?? String(error)).slice(0, 1200);
+        run.diagnostics.push({ at, nodeId: def.id, attempt: node.attempt, kind: 'review', code: 'REWORK_REWIND_FAILED', message: `无法安全回退工作区，未执行自动返工：${message}` });
+        this._pushEvent(run, 'review/auto-rework-failed', `无法安全回退工作区，已取消自动返工：${clip(message, 220)}`, { nodeId: def.id, attempt: node.attempt, data: { target: targetId } });
+        throw new LoopAutoGoError(`无法安全回退工作区，已取消自动返工并保留审查结果：${message}`, { code: 'REWORK_REWIND_FAILED' });
+      }
+    }
     for (const id of resetIds) {
       const item = run.nodes[id];
       if (!item) continue;
@@ -1270,8 +1406,27 @@ export class OrchestratorEngine {
   // ---------------------------------------------------------------------
   // Human gates (called only by the UI bridge)
 
+  async _withGateLock(runId, task) {
+    const previous = this._gateQueues.get(runId) ?? Promise.resolve();
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const tail = previous.catch(() => {}).then(() => gate);
+    this._gateQueues.set(runId, tail);
+    await previous.catch(() => {});
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this._gateQueues.get(runId) === tail) this._gateQueues.delete(runId);
+    }
+  }
+
   async approveGate(runId, nodeId, comment = '', options = {}) {
     await this.ready;
+    return this._withGateLock(runId, () => this._approveGateLocked(runId, nodeId, comment, options));
+  }
+
+  async _approveGateLocked(runId, nodeId, comment = '', options = {}) {
     const run = this.runs.get(runId);
     if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
     const clean = sanitizeComment(comment);
@@ -1318,6 +1473,10 @@ export class OrchestratorEngine {
 
   async rejectGate(runId, nodeId, { targetNodeId, comment } = {}) {
     await this.ready;
+    return this._withGateLock(runId, () => this._rejectGateLocked(runId, nodeId, { targetNodeId, comment }));
+  }
+
+  async _rejectGateLocked(runId, nodeId, { targetNodeId, comment } = {}) {
     const run = this.runs.get(runId);
     if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
     const clean = sanitizeComment(comment);
@@ -1339,19 +1498,30 @@ export class OrchestratorEngine {
       throw new LoopAutoGoError('退回目标必须是当前人工关口的非人工上游节点', { code: 'INVALID_REWORK_TARGET' });
     }
     const resetIds = new Set([target, ...descendantsOf(target, defsById)]);
-    const stillRunning = [...resetIds].filter((id) => run.nodes[id]?.status === 'running');
+    const stillRunning = Object.entries(run.nodes)
+      .filter(([id, item]) => item.status === 'running'
+        && (resetIds.has(id) || run.workspaceInfo?.available))
+      .map(([id]) => id);
     if (stillRunning.length) {
       throw new LoopAutoGoError('退回范围仍有并行节点在运行，请等待其结束（或先暂停让当前尝试收尾）后再退回', {
         code: 'NODES_RUNNING', status: 409, details: { nodes: stillRunning },
       });
     }
     const at = this.now();
+    if (run.workspaceInfo?.available) {
+      try {
+        await this.workspaces.rewindToNode(run, target, resetIds);
+      } catch (error) {
+        throw new LoopAutoGoError(`无法安全回退工作区，关口保持待审核：${String(error?.message ?? error).slice(0, 600)}`, {
+          code: 'REWORK_REWIND_FAILED', status: 409,
+        });
+      }
+    }
     run.gateHistory ??= [];
     run.gateHistory.push({ gateId: nodeId, gateTitle: def.title, decision: 'rejected', comment: clean, targetNodeId: target, at, attempt: node.attempt });
     run.reworkFeedback ??= {};
     run.reworkFeedback[target] ??= [];
     run.reworkFeedback[target].push({ from: nodeId, fromTitle: def.title, comment: clean, at, round: run.reworkFeedback[target].length + 1 });
-    if (run.workspaceInfo?.available) await this.workspaces.rewindToNode(run, target).catch(() => false);
     for (const id of resetIds) {
       const item = run.nodes[id];
       if (!item) continue;
@@ -1493,6 +1663,17 @@ export class OrchestratorEngine {
   }
 
   async _finalizeRun(run) {
+    return this._withGateLock(run.id, async () => {
+      if (this.disposed || this._cancelRequested.has(run.id) || this.runs.get(run.id) !== run
+        || TERMINAL.has(run.status) || run.status === 'paused') return false;
+      const nodes = Object.values(run.nodes);
+      if (!(nodes.length > 0 && nodes.every((node) => node.status === 'succeeded' || node.status === 'skipped'))) return false;
+      await this._finalizeRunLocked(run);
+      return true;
+    });
+  }
+
+  async _finalizeRunLocked(run) {
     const at = this.now();
     if (run.workspaceInfo?.available) {
       const finalized = await this.workspaces.finalizeRun(run).catch((error) => ({ merged: false, reason: error?.message ?? String(error) }));
@@ -1533,8 +1714,8 @@ export class OrchestratorEngine {
     lines.push('');
     lines.push('## 节点结果');
     lines.push('');
-    lines.push('| 节点 | 类型 | 执行器 | 尝试 | 耗时 |');
-    lines.push('| --- | --- | --- | --- | --- |');
+    lines.push('| 节点 | 类型 | 执行器 | 尝试 | 耗时 | 状态 |');
+    lines.push('| --- | --- | --- | --- | --- | --- |');
     for (const def of run.workflow.nodes) {
       const node = run.nodes[def.id];
       lines.push(`| ${escapeCell(def.title)} | ${def.type} | ${escapeCell(node.provider ?? '—')} | ${node.attempt} | ${formatDuration(node.durationMs)} | ${node.status}${node.structuredResult ? ` · ${node.structuredResult.verdict}` : ''} |`);
@@ -1638,21 +1819,29 @@ export class OrchestratorEngine {
 
   async deleteRun(runId) {
     await this.ready;
-    const run = this.runs.get(runId);
-    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
-    if (!TERMINAL.has(run.status)) throw new LoopAutoGoError('运行仍在进行，需先取消才能删除', { code: 'RUN_ACTIVE', status: 409 });
-    if (this._controllerEntries(runId).length) {
-      throw new LoopAutoGoError('仍有子进程尚未确认退出，暂不能删除该运行', { code: 'RUN_STOPPING', status: 409 });
-    }
-    await this.workspaces.disposeRun(run).catch(() => {});
-    this.runs.delete(runId);
-    this._tickAgain.delete(runId);
-    const artifactRoot = path.resolve(this.store.artifactsDir, runId);
-    if (isInside(path.resolve(this.store.artifactsDir), artifactRoot)) {
-      await this.store.enqueue(() => fs.rm(artifactRoot, { recursive: true, force: true }));
-    }
-    await this.store.enqueue(() => fs.rm(this._runFile(runId), { force: true }));
-    return { id: runId };
+    return this._withGateLock(runId, async () => {
+      const run = this.runs.get(runId);
+      if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+      if (!TERMINAL.has(run.status)) throw new LoopAutoGoError('运行仍在进行，需先取消才能删除', { code: 'RUN_ACTIVE', status: 409 });
+      if (this._controllerEntries(runId).length) {
+        throw new LoopAutoGoError('仍有子进程尚未确认退出，暂不能删除该运行', { code: 'RUN_STOPPING', status: 409 });
+      }
+      try {
+        await this.workspaces.disposeRun(run, { force: true });
+      } catch (error) {
+        throw new LoopAutoGoError(`删除运行前清理私有工作区失败，运行记录已保留以便重试：${redactSecrets(error?.message ?? String(error)).slice(0, 800)}`, {
+          code: 'RUN_CLEANUP_FAILED', status: 409,
+        });
+      }
+      this.runs.delete(runId);
+      this._tickAgain.delete(runId);
+      const artifactRoot = path.resolve(this.store.artifactsDir, runId);
+      if (isInside(path.resolve(this.store.artifactsDir), artifactRoot)) {
+        await this.store.enqueue(() => fs.rm(artifactRoot, { recursive: true, force: true }));
+      }
+      await this.store.enqueue(() => fs.rm(this._runFile(runId), { force: true }));
+      return { id: runId };
+    });
   }
 
   async _disposeForUnload() {

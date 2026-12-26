@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.1 — 2026-12-26
+
+- **Read-only isolation**: Git read nodes run in a disposable independent local clone (single-branch,
+  `--no-hardlinks`, no remote back to the source), never a detached worktree sharing the source git-dir.
+  Shared/non-Git read nodes use a disposable snapshot with a path/type/size/mtime manifest. At completion the
+  clone checks working tree (including ignored files), HEAD/commits and refs; both modes discard the view and
+  fail changed attempts with `READ_ONLY_VIOLATION` before any `revise` shortcut. This detects ordinary local
+  tool writes; it is not an OS security sandbox against a hostile script that targets the source path directly.
+- **Safe rework and manual rejection**: manual and automatic rewind reset the target **and all downstream
+  nodes** (the `resetIds` Set is now honored), remove stale downstream contributions from integration, and
+  rerun them from the rewound state. Unrelated merged writers are replayed so parallel deliverables survive.
+  Replay is fail-safe: on error the integration tree returns to its prior HEAD, no gate decision is written
+  and task state is not reset. Merge records are retained for audit and reconstruction.
+- **Concurrency, cancellation and gate serialization**: `maxParallel` remains a hard global cap across
+  independent runs; it does **not** promise round-robin fairness or starvation freedom. Cancel, retry, delete,
+  approve/reject and finalization share a per-run critical section. A pending cancel blocks new starts; process
+  termination is awaited after committing the cancelled state. Reject and automatic rework can no longer
+  revive a cancelled run or launch its reset nodes.
+- **Failure accounting and retry routing**: failed or timed-out CLI attempts retain provider-reported usage and
+  count toward budgets; OpenCode multi-step usage accumulates. Manual retry reopens conditional branches that
+  were skipped only because their source failed and retires stale skipped artifacts.
+- **Cleanup, reporting, storage and resume**: explicit `deleteRun` force-cleans succeeded-but-unmerged private
+  worktrees/branches and surfaces cleanup failure for retry; final-report tables have matching headers; atomic
+  writes no longer fall back to unsafe direct overwrite and fail visibly when rename retries exhaust; session
+  IDs resume only on the same provider and stale bindings are cleared when the provider changes.
+- **Tests**: `test/v04-hardening.test.js` now has 24 top-level production-hardening tests (including the new
+  same-file downstream rewind, concurrent-cancel and read-clone ref/HEAD-boundary cases); the full suite reports
+  **116 / 116 passing** on Windows after the index refresh.
+  Details and remaining production boundaries are recorded in `docs/VALIDATION.md` and `docs/PRODUCTION_AUDIT.md`.
+
 ## 0.3.0 — 2026-12-26
 
 - **Package/distribution naming**: npm/bundle package is now `dsh-loopautogo` (DSH ecosystem `dsh-` convention),
