@@ -1,12 +1,13 @@
 {
-  "name": "loopautogo",
-  "version": "0.2.1",
-  "description": "loopautogo: launch multi-agent CLI workflows directly from a DeepSeek Harness conversation, using 10 built-in R&D templates or reusable custom templates, parallel branches, human approval gates and collected artifacts.",
+  "name": "dsh-loopautogo",
+  "version": "0.3.0",
+  "description": "loopautogo: conversation-launched multi-agent R&D orchestration for DeepSeek Harness with worktree isolation, checkpoints, live logs, structured auto-rework, conditional routing, reusable parameterized templates, human gates with evidence checklists and token budgets.",
   "keywords": [
     "deepseek-harness",
     "dsh",
     "dsh-plugin",
     "dsh-bundle",
+    "dsh-loopautogo",
     "loopautogo",
     "agent-orchestration",
     "multi-agent",

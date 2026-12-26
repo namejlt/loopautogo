@@ -12,9 +12,9 @@ const readJson = async (relative) => JSON.parse(await fsp.readFile(path.join(roo
 
 test('loopautogo package exposes DSH bundle, client, marketplace metadata and matching ids', async () => {
   const pkg = await readJson('package.json');
-  assert.equal(pkg.name, 'loopautogo');
+  assert.equal(pkg.name, 'dsh-loopautogo');
   assert.notEqual(pkg.private, true);
-  assert.equal(pkg.version, '0.2.1');
+  assert.equal(pkg.version, '0.3.0');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.5');
@@ -24,9 +24,9 @@ test('loopautogo package exposes DSH bundle, client, marketplace metadata and ma
   assert.ok(pkg.files.includes('index.json'));
   const patch = await fsp.readFile(path.join(root, 'cordis.patch.yml'), 'utf8');
   assert.match(patch, /id:\s*loopautogo/);
-  assert.match(patch, /name:\s*loopautogo/);
+  assert.match(patch, /name:\s*dsh-loopautogo/);
   const client = await fsp.readFile(path.join(root, 'client.js'), 'utf8');
-  assert.match(client, /id:\s*'loopautogo'/);
+  assert.match(client, /id:\s*'dsh-loopautogo'/);
   assert.match(client, /name:\s*'main',\s*key:\s*'loopautogo'/);
   assert.match(client, /id:\s*'loopautogo',\s*order:/);
   assert.match(client, /api\/loopautogo\/rpc/);
@@ -50,14 +50,14 @@ test('build-market-index emits a DSH format-1 Git-pinned index with matching ico
     assert.equal(index.title.en, 'loopautogo');
     assert.ok(index.metadata.categories['developer-tools']);
     const plugin = index.plugins[0];
-    assert.equal(plugin.name, 'loopautogo');
+    assert.equal(plugin.name, 'dsh-loopautogo');
     assert.equal(plugin.author, 'namejlt');
     assert.equal(plugin.repository.url, 'https://github.com/namejlt/loopautogo');
     assert.match(plugin.icon, /^data:image\/svg\+xml;base64,/);
     const svg = Buffer.from(plugin.icon.split(',')[1], 'base64').toString('utf8');
     assert.match(svg, /^<svg\b/);
     const version = plugin.versions[0];
-    assert.equal(version.version, '0.2.1');
+    assert.equal(version.version, '0.3.0');
     assert.equal(version.publishTimestamp, 1700000000);
     assert.deepEqual(version.engines, { dsh: '^0.3.0-rc.5' });
     assert.deepEqual(version.source, { type: 'git', url: 'https://github.com/namejlt/loopautogo', commit });
@@ -73,7 +73,7 @@ test('published repository index pins an exact lowercase Git commit for the curr
   if (!fs.existsSync(file)) return; // generated after the first release commit
   const [pkg, index] = await Promise.all([readJson('package.json'), readJson('index.json')]);
   assert.equal(index.format, 1);
-  const version = index.plugins.find((plugin) => plugin.name === 'loopautogo')?.versions.find((entry) => entry.version === pkg.version);
+  const version = index.plugins.find((plugin) => plugin.name === 'dsh-loopautogo')?.versions.find((entry) => entry.version === pkg.version);
   assert.ok(version, 'index must list the current package version');
   assert.match(version.source.commit, /^[0-9a-f]{40}$/);
   assert.equal(version.source.url, 'https://github.com/namejlt/loopautogo');

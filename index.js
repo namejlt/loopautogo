@@ -5,7 +5,7 @@ import { OrchestratorEngine } from './src/engine.js';
 import { createRpcHandler } from './src/bridge.js';
 import { createLoopAutoGoTool } from './src/tool.js';
 
-export const name = 'loopautogo';
+export const name = 'dsh-loopautogo';
 
 /**
  * Host entry. All services are optional-injected so the plugin remains

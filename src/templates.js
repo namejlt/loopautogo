@@ -2,14 +2,23 @@ import { LoopAutoGoError } from './errors.js';
 
 const md = (name, file) => [{ id: 'report', name, path: file, mediaType: 'text/markdown', required: false }];
 
-function agent(id, title, role, dependsOn, instructions, artifacts, provider) {
+function agent(id, title, role, dependsOn, instructions, artifacts, provider, options = {}) {
+  // Only implementation roles write the project workspace by default; audit,
+  // review, test and reporting roles are read-only unless overridden.
+  const workspaceAccess = options.workspaceAccess ?? (role === 'builder' ? 'write' : 'read');
   return {
     id, title, type: 'agent', role, provider, dependsOn, instructions: instructions.join('\n'), artifacts,
+    workspaceAccess,
+    ...(options.feedbackTo ? { feedbackTo: options.feedbackTo } : {}),
   };
 }
 
-function gate(id, title, dependsOn, rejectTo, instructions, checklist, requireComment = false) {
-  return { id, title, type: 'human_gate', role: 'human', dependsOn, rejectTo, instructions, checklist, ...(requireComment ? { requireComment: true } : {}) };
+function gate(id, title, dependsOn, rejectTo, instructions, checklist, requireComment = false, requireChecklist = false) {
+  return {
+    id, title, type: 'human_gate', role: 'human', workspaceAccess: 'read', dependsOn, rejectTo, instructions, checklist,
+    ...(requireComment ? { requireComment: true } : {}),
+    requireChecklist: requireChecklist === true,
+  };
 }
 
 const REVIEW_CHECKLIST = ['目标、范围与验收标准已覆盖', '测试、评审结论与证据一致', '阻塞问题已处理或明确记录', '最终产物可预览/下载'];
@@ -42,12 +51,12 @@ const DEFINITIONS = {
         '独立验证实现是否满足目标：检查并运行相关测试，评估关键边界/回归场景。',
         '只读验证，不修改实现代码、测试或配置；如发现问题或缺口，给出可复现步骤、证据、严重级别与补测建议。',
         '报告必须列出执行的检查、实际结果、未覆盖项与结论（通过 / 有风险 / 不通过）。',
-      ], md('测试验证报告', '03-test-report.md'), provider),
+      ], md('测试验证报告', '03-test-report.md'), provider, { feedbackTo: 'builder' }),
       agent('reviewer', '并行 · 独立评审', 'reviewer', ['builder'], [
         '以独立代码评审视角检查实现：正确性、回归风险、安全边界、可维护性与需求符合度。',
         '不要修改实现代码。每个问题给出证据（文件/位置/行为）、影响、严重级别与建议。',
         '结论必须明确；如果没有阻塞问题，也要写明剩余风险与未验证项。',
-      ], md('独立评审报告', '04-review-report.md'), provider),
+      ], md('独立评审报告', '04-review-report.md'), provider, { feedbackTo: 'builder' }),
       agent('reporter', '交付汇总', 'reporter', ['tester', 'reviewer'], [
         '综合实现、测试与评审结果，形成给验收人的最终交付说明。',
         '包含：目标完成情况、关键改动、验证证据、评审发现及处理状态、产物清单、限制与后续风险。',
@@ -89,7 +98,7 @@ const DEFINITIONS = {
       ], md('复现与根因报告', '01-triage.md'), provider),
       gate('fix_approval', '修复方案审批', ['triage'], 'triage',
         '确认根因假设、修复边界和回归计划后再进入实现；退回时请说明需要补充的复现、证据或方案。',
-        ['故障现象可复现或有充分证据', '根因定位到具体代码/条件', '修复范围最小且不混入无关重构', '已定义针对性回归测试'], true),
+        ['故障现象可复现或有充分证据', '根因定位到具体代码/条件', '修复范围最小且不混入无关重构', '已定义针对性回归测试'], true, true),
       agent('builder', '修复与回归测试', 'builder', ['triage', 'fix_approval'], [
         '按已确认的根因做最小完整修复，保持相邻行为不变；避免借机进行无关重构。',
         '添加或更新能稳定复现该缺陷的回归测试，运行相关测试套件并记录真实输出。',
@@ -98,11 +107,11 @@ const DEFINITIONS = {
       agent('tester', '并行 · 回归验证', 'tester', ['triage', 'builder'], [
         '独立验证缺陷是否修复：运行原复现步骤、针对性回归测试及相关测试套件，检查边界条件。',
         '不修改实现代码；记录执行命令、通过/失败数量、未覆盖场景与结论。',
-      ], md('回归验证报告', '03-regression.md'), provider),
+      ], md('回归验证报告', '03-regression.md'), provider, { feedbackTo: 'builder' }),
       agent('reviewer', '并行 · 修复评审', 'reviewer', ['triage', 'fix_approval', 'builder'], [
         '检查修复是否针对根因而非只掩盖症状，评估回归风险、异常路径、兼容性和测试有效性。',
         '不修改代码；每个问题给出证据与严重级别，明确是否存在阻塞项。',
-      ], md('修复评审报告', '04-fix-review.md'), provider),
+      ], md('修复评审报告', '04-fix-review.md'), provider, { feedbackTo: 'builder' }),
       agent('reporter', '修复交付汇总', 'reporter', ['triage', 'tester', 'reviewer'], [
         '汇总根因、实际修复、回归证据、评审结论和残余风险，区分已解决与未解决项。',
         '如验证或评审发现阻塞问题，明确列出，不可用乐观措辞掩盖。',
@@ -130,7 +139,7 @@ const DEFINITIONS = {
       ], md('技术方案', '02-plan.md'), provider),
       gate('plan_approval', '方案审批', ['architect'], 'architect',
         '请确认规格、验收标准与技术方案。通过必须写明同意理由；如需调整，请退回架构师并说明必须修改的设计点。',
-        ['目标、非目标与验收标准明确', '接口/数据/错误处理/兼容性已覆盖', '测试策略、风险与未决假设清晰', '方案符合当前项目约束'], true),
+        ['目标、非目标与验收标准明确', '接口/数据/错误处理/兼容性已覆盖', '测试策略、风险与未决假设清晰', '方案符合当前项目约束'], true, true),
       agent('builder', '测试先行实现', 'builder', ['specifier', 'architect', 'plan_approval'], [
         '按已批准方案实施：先补关键验收/回归测试，再完成最小完整实现。',
         '运行相关测试与构建，记录失败与修正过程、真实退出状态和未运行项。',
@@ -139,11 +148,11 @@ const DEFINITIONS = {
       agent('tester', '并行 · 验收测试', 'tester', ['specifier', 'builder'], [
         '将规格中的验收标准映射为实际检查：运行测试、补充边界/负向场景，验证用户可观察行为。',
         '不修改实现代码；报告每条验收标准的通过/失败/未验证状态及证据。',
-      ], md('验收测试报告', '04-acceptance.md'), provider),
+      ], md('验收测试报告', '04-acceptance.md'), provider, { feedbackTo: 'builder' }),
       agent('reviewer', '并行 · 规格与代码评审', 'reviewer', ['specifier', 'architect', 'plan_approval', 'builder'], [
         '对照规格和批准方案做独立评审：遗漏、偏离、回归风险、安全与可维护性。',
         '不修改代码；给出证据、严重级别与结论，明确阻塞项。',
-      ], md('规格与代码评审', '05-review.md'), provider),
+      ], md('规格与代码评审', '05-review.md'), provider, { feedbackTo: 'builder' }),
       agent('reporter', '特性交付汇总', 'reporter', ['specifier', 'plan_approval', 'tester', 'reviewer'], [
         '按验收标准汇总实现、测试与评审证据；记录偏离、风险与后续事项。',
         '最终摘要必须让未直接参与实现的人能判断是否满足规格。',
@@ -177,7 +186,7 @@ const DEFINITIONS = {
       ], md('评审汇总', '04-review-summary.md'), provider),
       gate('triage_decision', '评审结论处置', ['lead_reviewer'], 'code_review',
         '确认风险分级与处置决定（接受/安排修复/退回重新评审）。退回时请说明需重新核查的视角；本流程不修改代码。',
-        ['阻塞项有证据与影响', '测试缺口已明确', '安全风险已分级', '处置建议清晰'], true),
+        ['阻塞项有证据与影响', '测试缺口已明确', '安全风险已分级', '处置建议清晰'], true, true),
     ],
   },
   'test-hardening': {
@@ -192,7 +201,7 @@ const DEFINITIONS = {
       ], md('测试缺口分析', '01-gap-analysis.md'), provider),
       gate('test_plan', '补测范围确认', ['coverage_audit'], 'coverage_audit',
         '确认本轮补测范围、优先级与不做项；退回时说明遗漏场景或需要缩小的范围。',
-        ['高风险缺口已覆盖', '测试点具体可验证', '范围/不做项与风险匹配'], true),
+        ['高风险缺口已覆盖', '测试点具体可验证', '范围/不做项与风险匹配'], true, true),
       agent('test_author', '补充回归测试', 'builder', ['coverage_audit', 'test_plan'], [
         '仅为确认的测试点新增或改进自动化测试，保持测试隔离、确定性、可读性和快速失败信息。',
         '默认不改生产代码；确因测试可测性需要最小改动时必须明确说明原因与风险。',
@@ -201,11 +210,11 @@ const DEFINITIONS = {
       agent('test_verifier', '并行 · 测试有效性验证', 'tester', ['coverage_audit', 'test_author'], [
         '独立运行新增及相邻测试，检查断言确实能在行为回归时失败（如可安全做定向故障注入验证，需恢复现场）。',
         '不修改测试或生产文件；报告通过/失败数量、可疑测试和剩余风险。',
-      ], md('测试有效性报告', '03-validation.md'), provider),
+      ], md('测试有效性报告', '03-validation.md'), provider, { feedbackTo: 'test_author' }),
       agent('reviewer', '并行 · 测试代码评审', 'reviewer', ['coverage_audit', 'test_plan', 'test_author'], [
         '评审测试设计：是否过拟合实现、是否覆盖关键边界、有无耦合/时序/全局状态泄漏、失败信息是否可诊断。',
         '不修改文件；报告证据和严重级别。',
-      ], md('测试代码评审', '04-test-review.md'), provider),
+      ], md('测试代码评审', '04-test-review.md'), provider, { feedbackTo: 'test_author' }),
       agent('reporter', '测试加固汇总', 'reporter', ['test_plan', 'test_verifier', 'reviewer'], [
         '汇总新增测试、风险覆盖变化、真实运行证据、测试质量问题与残余缺口。',
       ], md('测试加固交付说明', '05-delivery.md'), provider),
@@ -227,7 +236,7 @@ const DEFINITIONS = {
       ], md('重构方案', '01-refactor-plan.md'), provider),
       gate('plan_gate', '重构方案审批', ['baseline'], 'baseline',
         '确认行为不变量、分步策略与回归安全网。通过请写明同意依据；退回请指出必须调整的边界或步骤。',
-        ['外部行为与不变量明确', '步骤小且每步可验证', '回归/回滚策略充分', '不混入无关功能变化'], true),
+        ['外部行为与不变量明确', '步骤小且每步可验证', '回归/回滚策略充分', '不混入无关功能变化'], true, true),
       agent('refactorer', '分步重构', 'builder', ['baseline', 'plan_gate'], [
         '按批准方案小步重构，始终保持现有外部行为；禁止顺手添加功能或无关格式化。',
         '持续运行相关测试，记录每一步的验证、修改范围、发现的问题和回退处理。',
@@ -235,11 +244,11 @@ const DEFINITIONS = {
       agent('tester', '并行 · 回归验证', 'tester', ['baseline', 'refactorer'], [
         '运行现有测试与关键行为检查，重点验证公共 API、错误路径、边界和兼容性；不修改实现。',
         '给出实际命令、结果、未覆盖风险与结论。',
-      ], md('回归验证报告', '03-regression.md'), provider),
+      ], md('回归验证报告', '03-regression.md'), provider, { feedbackTo: 'refactorer' }),
       agent('reviewer', '并行 · 可维护性评审', 'reviewer', ['baseline', 'plan_gate', 'refactorer'], [
         '评估重构是否达成目标、是否过度设计/引入抽象泄漏、可读性与后续维护成本；检查行为变化风险。',
         '不修改代码；每个问题给证据和严重级别。',
-      ], md('重构评审报告', '04-review.md'), provider),
+      ], md('重构评审报告', '04-review.md'), provider, { feedbackTo: 'refactorer' }),
       agent('reporter', '重构交付汇总', 'reporter', ['baseline', 'tester', 'reviewer'], [
         '汇总改动前后结构、行为保持证据、评审发现和剩余技术债；明确未覆盖风险。',
       ], md('重构交付说明', '05-delivery.md'), provider),
@@ -272,7 +281,7 @@ const DEFINITIONS = {
       ], md('发布说明与检查单', '04-release-notes.md'), provider),
       gate('release_approval', '发布审批', ['release_notes'], 'release_notes',
         '高危门禁：确认测试、变更、安全与回滚计划后再批准发布。通过必须写明审批依据；退回请指出需重新核查或修订的内容。',
-        ['构建/测试结论明确且证据可复核', '无未解决的高危安全或发布阻断项', '迁移、回滚与已知限制已记录', '发布建议与证据一致'], true),
+        ['构建/测试结论明确且证据可复核', '无未解决的高危安全或发布阻断项', '迁移、回滚与已知限制已记录', '发布建议与证据一致'], true, true),
     ],
   },
   'security-audit': {
@@ -299,7 +308,7 @@ const DEFINITIONS = {
       ], md('安全风险报告', '04-security-report.md'), provider),
       gate('security_acceptance', '安全风险处置审批', ['risk_synthesis'], 'risk_synthesis',
         '高危门禁：确认风险分级与处置范围，明确阻断项、接受风险或要求重新评估。通过必须登记理由；退回请说明需补充的威胁/证据或调整的风险结论。',
-        ['每项高危发现均有证据、影响与前提', '误报/待确认项已明确', '高风险修复或缓解优先级合理', '是否阻断发布/合入的处置清晰'], true),
+        ['每项高危发现均有证据、影响与前提', '误报/待确认项已明确', '高风险修复或缓解优先级合理', '是否阻断发布/合入的处置清晰'], true, true),
     ],
   },
   'docs-maintenance': {
@@ -316,15 +325,15 @@ const DEFINITIONS = {
         '根据审计以最小改动更新文档：使快速开始、用法、设置、限制与真实代码一致，避免宣传性空话。',
         '保持现有结构/风格，代码示例可运行或明确标注伪代码；不要修改产品代码（除非仅修正文档构建配置且说明）。',
         '记录更新文件、验证命令与仍需确认内容。',
-      ], md('文档更新报告', '02-doc-update.md'), provider),
+      ], md('文档更新报告', '02-doc-update.md'), provider, { workspaceAccess: 'write' }),
       agent('accuracy_review', '并行 · 文档准确性评审', 'reviewer', ['doc_writer'], [
         '只读核对更新后的每项关键声明/命令/路径/参数与代码实现，可运行文档示例验证。',
         '不修改文件；列出不一致的证据与严重级别。',
-      ], md('准确性评审', '03-accuracy-review.md'), provider),
+      ], md('准确性评审', '03-accuracy-review.md'), provider, { feedbackTo: 'doc_writer' }),
       agent('readability_review', '并行 · 可读性与完整性评审', 'reviewer', ['doc_writer'], [
         '从首次使用者角度评审：目标读者、结构、术语、示例完整性、可操作性与中英一致性；不修改文件。',
         '列出阻塞理解的问题与具体改进建议，区分必须修复与可选润色。',
-      ], md('可读性评审', '04-readability-review.md'), provider),
+      ], md('可读性评审', '04-readability-review.md'), provider, { feedbackTo: 'doc_writer' }),
       agent('reporter', '文档交付汇总', 'reporter', ['accuracy_review', 'readability_review'], [
         '汇总文档变更、可验证的准确性证据、剩余问题与建议的后续维护。',
       ], md('文档交付说明', '05-delivery.md'), provider),
@@ -343,7 +352,7 @@ export function builtinTemplateSummaries() {
     const nodes = def.build('auto');
     return {
       id, builtin: true, name: { ...def.name }, description: { ...def.description }, bestFor: { ...def.bestFor },
-      tags: [...def.tags], nodeCount: nodes.length,
+      tags: [...def.tags], version: 1, params: [], nodeCount: nodes.length,
       gateCount: nodes.filter((node) => node.type === 'human_gate').length,
     };
   });

@@ -1,7 +1,7 @@
 # loopautogo 发布与 DSH 发现
 
-> 仓库：<https://github.com/namejlt/loopautogo>。包名、bundle 行名、工具名、侧栏/主页面 key 均为
-> `loopautogo`。
+> 仓库：<https://github.com/namejlt/loopautogo>。包名 **`dsh-loopautogo`**（DSH 生态前缀约定）；
+> 显示标题、工具名、侧栏/主页面 key、RPC 前缀与数据目录仍为 `loopautogo`。
 
 ## DSH 能发现什么
 
@@ -10,13 +10,13 @@ format-1 JSON 索引。本项目同时提供两者：
 
 | 位置 | 作用 |
 | --- | --- |
-| `package.json` `name: "loopautogo"` | npm/Git 安装身份；profile dependency 与 bundle 名称 |
+| `package.json` `name: "dsh-loopautogo"` | npm/Git 安装身份；profile dependency 与 bundle 名称（`dsh-` 前缀帮助在 DSH 生态检索中被识别，不是 DSH 强制规则） |
 | `package.json` `dsh.bundle.patch: "./cordis.patch.yml"` | 声明这是 DSH bundle；patch 插入 row `loopautogo` |
-| `package.json` `dsh.client` | DSH Web 加载 `./client`（`window.__ModuleLoader__.load({ id:'loopautogo' })`） |
+| `package.json` `dsh.client` | DSH Web 加载 `./client`（`window.__ModuleLoader__.load({ id:'dsh-loopautogo' })`） |
 | `package.json` `engines.dsh: "^0.3.0-rc.5"` | DSH 兼容范围；不匹配时安装前拒绝 |
 | `package.json` `keywords` / `description` / `repository` | 市场检索词、展示与源码链接 |
-| `cordis.patch.yml` | `id: loopautogo`, `name: loopautogo` |
-| `locale/{zh,en}.json` `meta.title/description` | Plugin Manager 卡片与详情展示；title 为 `loopautogo` |
+| `cordis.patch.yml` | `id: loopautogo`, `name: dsh-loopautogo` |
+| `locale/{zh,en}.json` `meta.title/description` | Plugin Manager 卡片与详情展示；显示 title 仍为 `loopautogo` 产品名 |
 | `index.json`（仓库根） | DSH Plugin Market **format 1** 索引；Git index source 从默认分支根目录读取 |
 | `icon.svg` | 包展示图标；`index.json` 用同一图标的 base64 data URL（Git 索引要求绝对 HTTPS 或 data URL） |
 
@@ -24,7 +24,7 @@ format-1 JSON 索引。本项目同时提供两者：
 `@deepseek-ai/dsh-plugin-market-index` 的 format 1：
 
 - `format: 1`, `title`, `description`, `metadata.categories/labels`
-- `plugins[0]`: `name`, `title`, `description`（en/zh）、`icon`、`author`、`homepage`、`repository`
+- `plugins[0]`: `name:"dsh-loopautogo"`, `title` 仍为 `loopautogo`、`description`（en/zh）、`icon`、`author`、`homepage`、`repository`
 - `metadata`: `category`, `keywords`, `labels`
 - `versions[0]`: 精确 `version`、Unix 秒 `publishTimestamp`、`source: { type:'git', url, commit }`、`engines.dsh`
 
@@ -54,7 +54,7 @@ clone 目录安装。
 DSH 的 `plugin-market` 行配置位于当前 profile 的 `cordis.patch.yml`，键为 `indexes`（字符串数组）。
 优先通过 Discover 界面或插件配置编辑器修改，不要手写覆盖用户 profile 的整份 YAML。开发机上的
 实际索引源会写成 `git+https://github.com/namejlt/loopautogo.git`。如果使用其它索引聚合器，可把
-本项目根目录 `index.json` 作为直接 JSON URL 或 Git 仓库条目收录；本项目的 `name` 是 `loopautogo`。
+本项目根目录 `index.json` 作为直接 JSON URL 或 Git 仓库条目收录；本项目的包名是 `dsh-loopautogo`。
 
 ## 发布新版本
 

@@ -10,12 +10,15 @@ import {
 } from './settings.js';
 import {
   generatePlanFromBrief, validateWorkflow, buildNodePrompt, ancestorsOf, descendantsOf, conversationToText,
-  instantiateCustomTemplate, validateCustomTemplateWorkflow,
+  instantiateCustomTemplate, validateCustomTemplateWorkflow, normalizeTemplateParams,
 } from './planner.js';
 import { builtinTemplateSummaries, BUILTIN_TEMPLATE_IDS } from './templates.js';
 import { AdapterRegistry, resolveProviderForNode, runAgentProvider } from './adapters/index.js';
 import { runProcess } from './adapters/process.js';
 import { LoopAutoGoError, abortError, timeoutError, asLoopAutoGoError } from './errors.js';
+import { WorkspaceManager } from './workspace-manager.js';
+import { emptyMetrics, normalizeUsage, addUsage, classifyFailure } from './budget.js';
+import { parseStructuredResult, normalizeResultRoute } from './result-protocol.js';
 
 const execFileAsync = promisify(execFile);
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
@@ -35,6 +38,8 @@ export class OrchestratorEngine {
     if (!dataDir) throw new Error('dataDir is required');
     this.store = new JsonStore(dataDir);
     this.registry = registry;
+    this.workspaces = new WorkspaceManager(path.join(path.resolve(dataDir), 'worktrees'));
+    this._livePersist = new Map();
     this.now = now;
     this.idFactory = idFactory ?? ((prefix) => `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`);
     this.settings = cloneSettings(DEFAULT_SETTINGS);
@@ -79,6 +84,11 @@ export class OrchestratorEngine {
   }
 
   async _recoverRun(run) {
+    run.metrics ??= emptyMetrics();
+    run.diagnostics ??= [];
+    run.checkpoints ??= [];
+    run.autoReworks ??= [];
+    if (!run.workspaceInfo) run.workspaceInfo = { mode: 'shared', available: false, reason: 'legacy run' };
     let changed = false;
     const interrupted = [];
     for (const node of Object.values(run.nodes ?? {})) {
@@ -228,10 +238,14 @@ export class OrchestratorEngine {
         id = `tpl-${crypto.randomBytes(6).toString('hex')}`;
       }
     }
-    const validated = validateCustomTemplateWorkflow(payload.workflow, this.settings);
+    let params = [];
+    try { params = normalizeTemplateParams(payload.params ?? existing?.params ?? []); }
+    catch (error) { throw new LoopAutoGoError(error?.message ?? String(error), { code: 'INVALID_TEMPLATE' }); }
+    const validated = validateCustomTemplateWorkflow(payload.workflow, this.settings, params);
     const at = this.now();
     const record = {
-      id, title, description, workflow: validated.workflow,
+      id, title, description, workflow: validated.workflow, params,
+      version: existing ? Math.max(1, Number(existing.version) || 1) + 1 : 1,
       createdAt: existing?.createdAt ?? at, updatedAt: at,
     };
     this.customTemplates.set(id, record);
@@ -369,6 +383,7 @@ export class OrchestratorEngine {
     const at = this.now();
     const run = {
       id: this.idFactory('run'),
+      traceId: `lf-${crypto.createHash('sha256').update(`${this.now()}-${crypto.randomBytes(8).toString('hex')}`).digest('hex').slice(0, 12)}`,
       planId: plan.id,
       title: workflow.title,
       goal: workflow.goal,
@@ -392,7 +407,18 @@ export class OrchestratorEngine {
       artifacts: [],
       gateHistory: [],
       reworkFeedback: {},
+      metrics: emptyMetrics(),
+      diagnostics: [],
+      checkpoints: [],
+      autoReworks: [],
     };
+    // Snapshot workspace isolation before persisting: a failed git setup is a
+    // clean run failure, never a silent fallback to the user's working tree.
+    try {
+      await this.workspaces.prepareRun(run, run.policy?.workspaceMode ?? this.settings.workspaceMode ?? 'auto');
+    } catch (error) {
+      throw new LoopAutoGoError(`无法准备隔离工作区：${redactSecrets(error?.stderr || error?.message || String(error)).slice(0, 800)}`, { code: 'WORKSPACE_SETUP_FAILED', status: 409 });
+    }
     for (const def of workflow.nodes) {
       run.nodes[def.id] = { status: 'pending', attempt: 0, artifacts: [], history: [] };
     }
@@ -435,6 +461,7 @@ export class OrchestratorEngine {
       run,
       suggestedWorkspace: defaultWorkspace(this.settings),
       pendingGates: collectPendingGates(this.runs.values()),
+      metrics: this.getMetrics(),
       serverTime: this.now(),
     };
   }
@@ -448,6 +475,81 @@ export class OrchestratorEngine {
     if (op === 'cancel') return this._cancel(run);
     if (op === 'retry') return this._retryRun(run);
     throw new LoopAutoGoError(`未知控制操作：${op}`, { code: 'INVALID_OPERATION' });
+  }
+
+  async createCheckpoint(runId, label = 'manual') {
+    await this.ready;
+    const run = this.runs.get(runId);
+    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+    if (TERMINAL.has(run.status)) throw new LoopAutoGoError('运行已结束，不能再创建检查点', { code: 'RUN_ENDED', status: 409 });
+    const checkpoint = await this.workspaces.checkpoint(run, label);
+    run.checkpoints ??= [];
+    run.checkpoints.push(checkpoint);
+    await this._persistRun(run);
+    return checkpoint;
+  }
+
+  async getDiagnostics(runId) {
+    await this.ready;
+    if (!runId) {
+      const providers = await this.detectProviders(false);
+      const payload = {
+        generatedAt: this.now(), product: 'loopautogo', version: '0.3.0',
+        metrics: this.getMetrics(),
+        providers: providers.map((item) => ({ id: item.id, installed: item.installed, enabled: item.enabled, available: item.available, version: item.version, source: item.source, reason: item.reason })),
+        settings: {
+          defaultProvider: this.settings.defaultProvider, maxParallel: this.settings.maxParallel,
+          nodeTimeoutSec: this.settings.nodeTimeoutSec, maxAttempts: this.settings.maxAttempts,
+          workspaceMode: this.settings.workspaceMode, idleTimeoutSec: this.settings.idleTimeoutSec,
+          autoReworkMax: this.settings.autoReworkMax, maxTokensPerRun: this.settings.maxTokensPerRun,
+          allowScriptNodes: this.settings.allowScriptNodes, autoResumeInterrupted: this.settings.autoResumeInterrupted,
+        },
+        recentRuns: [...this.runs.values()].slice(-5).map((run) => ({
+          id: run.id, status: run.status, updatedAt: run.updatedAt, traceId: run.traceId ?? run.id,
+        })),
+      };
+      return JSON.parse(redactSecrets(JSON.stringify(payload)));
+    }
+    const run = this.runs.get(runId);
+    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+    const payload = {
+      generatedAt: this.now(), product: 'loopautogo', version: '0.3.0', traceId: run.traceId ?? run.id,
+      runId: run.id, title: run.title, status: run.status, template: run.template,
+      metrics: run.metrics ?? emptyMetrics(), diagnostics: (run.diagnostics ?? []).slice(-80),
+      workspace: run.workspaceInfo ?? { mode: 'shared', available: false }, checkpoints: run.checkpoints ?? [],
+      autoReworks: run.autoReworks ?? [],
+      nodes: Object.entries(run.nodes).map(([id, node]) => ({
+        id, status: node.status, attempt: node.attempt, provider: node.provider, sessionId: node.sessionId ?? null,
+        checkpoint: node.checkpoint ? { commit: node.checkpoint.commit, branch: node.checkpoint.branch, merged: node.checkpoint.merged } : null,
+        error: node.error ?? node.lastError ?? null,
+      })),
+      artifacts: (run.artifacts ?? []).filter((item) => item.active !== false).map((item) => ({ id: item.id, kind: item.kind, name: item.name, size: item.size })),
+    };
+    // Operators may copy this snapshot into an issue: redact likely secrets
+    // and never include process environment, prompts or raw credentials.
+    return JSON.parse(redactSecrets(JSON.stringify(payload)));
+  }
+
+  getMetrics() {
+    const runs = [...this.runs.values()];
+    const count = (status) => runs.filter((run) => run.status === status).length;
+    const succeeded = count('succeeded'), failed = count('failed'), cancelled = count('cancelled');
+    const terminal = succeeded + failed + cancelled;
+    const durations = runs.filter((run) => ['succeeded', 'failed', 'cancelled'].includes(run.status) && run.startedAt && run.endedAt)
+      .map((run) => Math.max(0, run.endedAt - run.startedAt));
+    const sum = (pick) => runs.reduce((total, run) => total + pick(run), 0);
+    return {
+      total: runs.length, succeeded, failed, cancelled,
+      successRate: terminal ? succeeded / terminal : 0,
+      avgDurationMs: durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : 0,
+      totalTokens: sum((run) => run.metrics?.tokens?.total ?? 0),
+      inputTokens: sum((run) => run.metrics?.tokens?.input ?? 0),
+      outputTokens: sum((run) => run.metrics?.tokens?.output ?? 0),
+      totalRetries: sum((run) => run.metrics?.retries ?? 0),
+      manualReworks: sum((run) => run.metrics?.reworks ?? 0),
+      autoReworks: sum((run) => run.autoReworks?.length ?? 0),
+      budgetPauses: runs.filter((run) => run.budgetExceeded || run.budgetPaused).length,
+    };
   }
 
   async _pause(run) {
@@ -466,6 +568,7 @@ export class OrchestratorEngine {
       throw new LoopAutoGoError('只有已暂停的运行可以继续', { code: 'INVALID_STATE', status: 409 });
     }
     run.status = 'running';
+    if (run.budgetExceeded) run.budgetOverride = true;
     this._pushEvent(run, 'run/resumed', '运行已继续');
     run.updatedAt = this.now();
     await this._persistRun(run);
@@ -565,8 +668,24 @@ export class OrchestratorEngine {
     delete node.exitCode;
     delete node.model;
     delete node.usage;
+    delete node.tokenUsage;
+    delete node.checkpoint;
+    delete node.structuredResult;
+    delete node.result;
+    delete node.route;
+    delete node.liveLog;
+    delete node.liveOutput;
+    delete node.liveStderr;
+    delete node.lastActivityAt;
+    delete node.heartbeatAt;
     delete node.gate;
     delete node.prompt;
+    delete node.structuredResult;
+    delete node.route;
+    delete node.metrics;
+    delete node.liveOutput;
+    delete node.liveStderr;
+    delete node.workspace;
   }
 
   async _tick(runId) {
@@ -580,16 +699,34 @@ export class OrchestratorEngine {
       const run = this.runs.get(runId);
       if (!run) return;
       if (!TERMINAL.has(run.status) && run.status !== 'paused') {
+        const maxTokens = Number(run.policy?.maxTokensPerRun ?? this.settings.maxTokensPerRun ?? 0);
+        const usedTokens = Number(run.metrics?.tokens?.total ?? 0);
+        const budgetStopped = maxTokens > 0 && usedTokens >= maxTokens && run.budgetOverride !== true;
+        this._resolveConditional(run);
         const ready = this._readyNodes(run);
         for (const def of ready) {
           if (def.type === 'human_gate') this._openGate(run, def);
         }
+        // Budget gates only automatic work. Human gates still open so a run
+        // that has reached approval is never hidden behind a budget pause;
+        // if the approved gate unlocks more automatic work, that is paused.
+        const autoReady = ready.filter((def) => def.type !== 'human_gate'
+          && run.nodes[def.id]?.status === 'pending');
         let active = Object.values(run.nodes).filter((node) => node.status === 'running').length;
         const cap = Math.max(1, Math.min(Number(this.settings.maxParallel) || 2, Number(run.policy?.maxParallel) || 2));
-        for (const def of ready) {
-          if (def.type === 'human_gate') continue;
-          if (active >= cap) break;
-          if (run.nodes[def.id].status !== 'pending') continue;
+        if (budgetStopped && active === 0 && autoReady.length > 0) {
+          const at = this.now();
+          run.status = 'paused';
+          run.budgetExceeded = true;
+          run.updatedAt = at;
+          run.diagnostics ??= [];
+          run.diagnostics.push({ at, kind: 'budget', code: 'BUDGET_EXCEEDED', message: `Token 预算已用尽：${usedTokens}/${maxTokens}（估算与供应商用量合计）。`, willRetry: false });
+          this._pushEvent(run, 'budget/paused', `Token 预算已用尽：${usedTokens}/${maxTokens}；暂停调度，用户可继续并覆盖预算标记`);
+          await this._persistRun(run);
+          return;
+        }
+        for (const def of autoReady) {
+          if (active >= cap || budgetStopped) break;
           this._startNode(run, def);
           active += 1;
         }
@@ -620,8 +757,87 @@ export class OrchestratorEngine {
     const defs = run.workflow?.nodes ?? [];
     return defs.filter((def) => {
       const node = run.nodes[def.id];
-      return node?.status === 'pending' && (def.dependsOn ?? []).every((dep) => run.nodes[dep]?.status === 'succeeded');
+      if (node?.status !== 'pending') return false;
+      const deps = def.dependsOn ?? [];
+      if (deps.length === 0) return true;
+      const rule = def.joinRule ?? run.policy?.joinRule ?? run.workflow?.policy?.joinRule ?? 'all_success';
+      const statuses = deps.map((dep) => run.nodes[dep]?.status);
+      if (rule === 'none_failed_min_one_success') {
+        return statuses.every((status) => status === 'succeeded' || status === 'skipped')
+          && statuses.some((status) => status === 'succeeded');
+      }
+      return statuses.every((status) => status === 'succeeded');
     });
+  }
+
+  /** Mark a branch skipped only after all of its predecessors have settled. */
+  _resolveConditional(run) {
+    if (!(run.workflow?.edges ?? []).some((edge) => edge.when != null || edge.default === true || edge.joinRule)) {
+      // joinRule may live on the workflow policy even without conditional edges.
+      if ((run.policy?.joinRule ?? run.workflow?.policy?.joinRule ?? 'all_success') === 'all_success') return;
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const def of run.workflow?.nodes ?? []) {
+        const node = run.nodes[def.id];
+        if (!node || node.status !== 'pending') continue;
+        const deps = def.dependsOn ?? [];
+        if (!deps.length) continue;
+        const statuses = deps.map((dep) => run.nodes[dep]?.status);
+        if (statuses.some((status) => ['running', 'waiting_approval', 'pending'].includes(status))) continue;
+        let inactive = false;
+        let hasActiveSucceeded = false;
+        for (const dep of deps) {
+          const source = run.nodes[dep];
+          if (source?.status === 'skipped') { inactive = true; continue; }
+          const incoming = (run.workflow.edges ?? []).filter((edge) => edge.from === dep && edge.to === def.id);
+          if (!incoming.length) {
+            if (source?.status === 'succeeded') hasActiveSucceeded = true;
+            continue;
+          }
+          const active = incoming.some((edge) => this._edgeActive(run, edge, source));
+          if (!active) inactive = true;
+          else if (source?.status === 'succeeded') hasActiveSucceeded = true;
+        }
+        const rule = def.joinRule ?? run.policy?.joinRule ?? run.workflow?.policy?.joinRule ?? 'all_success';
+        const allowPartial = rule === 'none_failed_min_one_success'
+          && hasActiveSucceeded && !statuses.includes('failed') && !statuses.includes('cancelled');
+        if (inactive && !allowPartial) {
+          const at = this.now();
+          node.status = 'skipped';
+          node.startedAt = at;
+          node.endedAt = at;
+          node.durationMs = 0;
+          node.reason = 'conditional_route_not_selected';
+          node.history ??= [];
+          node.history.push({ attempt: node.attempt ?? 0, status: 'skipped', startedAt: at, endedAt: at, durationMs: 0 });
+          run.updatedAt = at;
+          this._pushEvent(run, 'node/skipped', `条件路由未选中，跳过：${def.title}`, { nodeId: def.id, attempt: node.attempt ?? 0 });
+          changed = true;
+        }
+      }
+    }
+  }
+
+  _edgeActive(run, edge, sourceNode) {
+    const route = normalizeResultRoute(sourceNode?.route ?? sourceNode?.structuredResult?.route ?? []);
+    const conditional = edge.when !== undefined && edge.when !== null;
+    const labels = normalizeResultRoute(conditional ? (edge.when.route ?? edge.when) : []);
+    if (conditional && labels.some((label) => route.includes(label))) return true;
+    if (edge.default === true) {
+      // A default branch runs only when none of the source's conditional
+      // branches matched the emitted route labels.
+      const outgoing = (run.workflow?.edges ?? []).filter((candidate) => candidate.from === edge.from
+        && candidate.when !== undefined && candidate.when !== null);
+      const anyMatched = outgoing.some((candidate) => {
+        const candidateLabels = normalizeResultRoute(candidate.when.route ?? candidate.when);
+        return candidateLabels.some((label) => route.includes(label));
+      });
+      return !anyMatched;
+    }
+    if (!conditional) return true;
+    return false;
   }
 
   _openGate(run, def) {
@@ -654,6 +870,16 @@ export class OrchestratorEngine {
     delete node.exitCode;
     delete node.model;
     delete node.usage;
+    delete node.tokenUsage;
+    delete node.checkpoint;
+    delete node.structuredResult;
+    delete node.result;
+    delete node.route;
+    delete node.liveLog;
+    delete node.liveOutput;
+    delete node.liveStderr;
+    delete node.lastActivityAt;
+    delete node.heartbeatAt;
     delete node.interrupted;
     node.artifacts = [];
     node.provider = def.type === 'script' ? 'script' : def.provider ?? 'auto';
@@ -689,8 +915,8 @@ export class OrchestratorEngine {
     // the user explicitly resumes; only then may it finalize.
     if (run.status === 'paused') return;
     const nodes = Object.values(run.nodes);
-    const allSucceeded = nodes.length > 0 && nodes.every((node) => node.status === 'succeeded');
-    if (allSucceeded) {
+    const allCompleted = nodes.length > 0 && nodes.every((node) => node.status === 'succeeded' || node.status === 'skipped');
+    if (allCompleted) {
       await this._finalizeRun(run);
       return;
     }
@@ -733,16 +959,70 @@ export class OrchestratorEngine {
     const timeoutMs = Math.max(10, Number(def.timeoutSec ?? run.policy?.nodeTimeoutSec ?? this.settings.nodeTimeoutSec ?? 1800)) * 1000;
     const timer = setTimeout(() => controller.abort(timeoutError(timeoutMs)), timeoutMs);
     timer.unref?.();
+    const idleMs = Math.max(10, Number(def.idleTimeoutSec ?? run.policy?.idleTimeoutSec ?? this.settings.idleTimeoutSec ?? 300)) * 1000;
+    let idleTimer = null;
+    let liveTimer = null;
+    let heartbeatTimer = null;
+    let liveSeen = false;
+    const touch = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        const error = new Error(`节点连续 ${Math.round(idleMs / 1000)} 秒没有输出或进展，已中止`);
+        error.name = 'TimeoutError';
+        error.code = 'IDLE_TIMEOUT';
+        controller.abort(error);
+      }, idleMs);
+      idleTimer.unref?.();
+    };
+    const onActivity = () => {
+      touch();
+      node.lastActivityAt = this.now();
+    };
+    touch();
+    heartbeatTimer = setInterval(() => {
+      if (!this._isLive(run, nodeId, attempt)) return;
+      node.heartbeatAt = this.now();
+      this._persistRun(run).catch(() => {});
+    }, 3000);
+    heartbeatTimer.unref?.();
+    const onChunk = (chunk, isError = false) => {
+      const clean = redactSecrets(stripAnsi(String(chunk ?? '')));
+      if (!clean) return;
+      liveSeen = true;
+      const field = isError ? 'liveStderr' : 'liveOutput';
+      let combined = `${node[field] ?? ''}${clean}`;
+      if (combined.length > 16000) combined = combined.slice(-16000);
+      node[field] = combined;
+      node.liveLog = redactSecrets(`${node.liveOutput ?? ''}${node.liveStderr ? `\n[stderr]\n${node.liveStderr}` : ''}`).slice(-6000);
+      onActivity();
+      const now = Date.now();
+      if (!node._liveEventAt || now - node._liveEventAt >= 900) {
+        node._liveEventAt = now;
+        this._pushEvent(run, 'node/live', `实时输出：${def.title}`, { nodeId, attempt, data: { stream: isError ? 'stderr' : 'stdout', chars: combined.length, tail: combined.slice(-1200) } });
+      }
+      if (!liveTimer) {
+        liveTimer = setTimeout(() => {
+          liveTimer = null;
+          this._persistRun(run).catch(() => {});
+        }, 500);
+        liveTimer.unref?.();
+      }
+    };
     const artifactDir = path.join(this.store.artifactsDir, run.id, nodeId, `attempt-${attempt}`);
     try {
       await fs.mkdir(artifactDir, { recursive: true });
+      const nodeWorkspace = await this.workspaces.acquireNode(run, def);
+      if (!this._isLive(run, nodeId, attempt)) return;
+      node.workspace = nodeWorkspace;
+      node.workspacePath = nodeWorkspace;
+      node.workspaceAccess = def.workspaceAccess === 'read' ? 'read' : 'write';
       let result;
       if (def.type === 'script') {
         if (!(this.settings.allowScriptNodes && run.policy?.allowScripts)) {
           throw new LoopAutoGoError('脚本节点未获允许：需要在设置中开启 allowScriptNodes，并在计划中允许脚本', { code: 'SCRIPT_DISABLED' });
         }
         node.provider = 'script';
-        result = await runScriptNode({ command: def.command, workspace: run.workspace, artifactDir, signal: controller.signal });
+        result = await runScriptNode({ command: def.command, workspace: nodeWorkspace, artifactDir, signal: controller.signal, onStdout: (chunk) => onChunk(chunk, false), onStderr: (chunk) => onChunk(chunk, true), onActivity });
       } else {
         const provider = await resolveProviderForNode(def.provider, this.settings, this.registry);
         if (!this._isLive(run, nodeId, attempt)) return;
@@ -753,7 +1033,7 @@ export class OrchestratorEngine {
         const prompt = buildNodePrompt({
           workflow: run.workflow,
           node: def,
-          workspace: run.workspace,
+          workspace: nodeWorkspace,
           artifactDir,
           dependencyOutputs,
           reworkFeedback: run.reworkFeedback?.[def.id] ?? [],
@@ -762,8 +1042,10 @@ export class OrchestratorEngine {
         node.prompt = prompt;
         await this._persistRun(run);
         result = await runAgentProvider({
-          provider, prompt, workspace: run.workspace, artifactDir, node, nodeDef: def,
+          provider, prompt, workspace: nodeWorkspace, artifactDir, node, nodeDef: def,
           attempt, goal: run.goal, signal: controller.signal, settings: this.settings, registry: this.registry,
+          onStdout: (chunk) => onChunk(chunk, false), onStderr: (chunk) => onChunk(chunk, true),
+          onActivity, onSpawn: onActivity, resumeSessionId: node.sessionId ?? undefined,
         });
       }
       if (!this._isLive(run, nodeId, attempt)) return;
@@ -773,8 +1055,55 @@ export class OrchestratorEngine {
       node.provider = result.provider ?? node.provider;
       node.model = result.model ?? '';
       node.usage = result.usage ?? null;
-      await this._collectNodeArtifacts(run, def, node, attempt, artifactDir, result);
+      if (result.sessionId) node.sessionId = result.sessionId;
+      const usage = normalizeUsage(result.usage, node.prompt ?? '', result.text ?? '');
+      run.metrics ??= emptyMetrics();
+      addUsage(run.metrics, nodeId, usage);
+      node.metrics = usage;
+      node.tokenUsage = usage;
+      run.usage = run.metrics.tokens;
+      const parsed = def.type === 'agent' ? parseStructuredResult(result.text ?? '') : null;
+      node.structuredResult = parsed;
+      node.result = parsed;
+      node.route = parsed?.route ?? [];
+      await this._collectNodeArtifacts(run, def, node, attempt, artifactDir, result, nodeWorkspace);
       if (!this._isLive(run, nodeId, attempt)) return;
+      if (parsed?.verdict === 'revise') {
+        const handled = await this._maybeAutoRework(run, def, node, parsed);
+        if (handled) {
+          await this._persistRun(run);
+          return;
+        }
+      }
+      if (parsed?.verdict === 'fail') {
+        throw new LoopAutoGoError(`自动评审判定失败：${parsed.summary || '节点报告 fail，请查看结构化结果与检查项'}`, { code: 'AGENT_REPORTED_FAILURE' });
+      }
+      if (parsed?.verdict === 'human') {
+        throw new LoopAutoGoError(`自动执行请求人工裁决：${parsed.summary || '请在人工关口检查输出后决定'}`, { code: 'AGENT_REQUESTED_HUMAN' });
+      }
+      const mergeRecord = await this.workspaces.finishNode(run, def, { failed: false });
+      if (mergeRecord) node.checkpoint = mergeRecord;
+      if (mergeRecord?.conflict) {
+        run.checkpoints ??= [];
+        run.checkpoints.push({
+          id: `cp_${nodeId}_${attempt}_conflict`, label: `节点 ${def.title} 合并冲突（现场保留）`, commit: mergeRecord.commit,
+          branch: mergeRecord.branch, at: this.now(), nodeId, attempt, automatic: true, conflict: true,
+        });
+        this._pushEvent(run, 'node/merge_failed', `合并冲突，现场已保留在分支 ${mergeRecord.branch}`, {
+          nodeId, attempt, data: { branch: mergeRecord.branch, commit: mergeRecord.commit },
+        });
+        throw new LoopAutoGoError(mergeRecord.error ?? '合并冲突', { code: 'MERGE_CONFLICT' });
+      }
+      if (mergeRecord?.commit) {
+        run.checkpoints ??= [];
+        run.checkpoints.push({
+          id: `cp_${nodeId}_${attempt}`, label: `节点 ${def.title} 已合并`, commit: mergeRecord.integrationCommit ?? mergeRecord.commit,
+          at: this.now(), nodeId, attempt, automatic: true,
+        });
+        this._pushEvent(run, 'node/merged', `工作区改动已合并到集成分支：${def.title}`, {
+          nodeId, attempt, data: { commit: mergeRecord.integrationCommit ?? mergeRecord.commit },
+        });
+      }
       const ended = this.now();
       node.status = 'succeeded';
       node.endedAt = ended;
@@ -785,16 +1114,24 @@ export class OrchestratorEngine {
         history.endedAt = ended;
         history.durationMs = node.durationMs;
         history.provider = node.provider;
+        history.structuredResult = parsed;
+        if (parsed) history.verdict = parsed.verdict;
       }
       run.updatedAt = ended;
       this._pushEvent(run, 'node/succeeded', `节点完成：${def.title}`, {
-        nodeId, attempt, data: { provider: node.provider, durationMs: node.durationMs, artifacts: node.artifacts.length },
+        nodeId, attempt, data: { provider: node.provider, durationMs: node.durationMs, artifacts: node.artifacts.length, ...(parsed ? { verdict: parsed.verdict, route: node.route } : {}) },
       });
       await this._persistRun(run);
     } catch (error) {
       if (!this._isLive(run, nodeId, attempt)) return;
       const message = clip(redactSecrets(error?.message ?? String(error)), MAX_ERROR);
       const ended = this.now();
+      run.diagnostics ??= [];
+      run.diagnostics.push({
+        at: ended, nodeId, attempt, kind: classifyFailure(error), code: error?.code ?? 'ERROR',
+        message: clip(message, 1200), provider: node.provider ?? def.provider ?? '', willRetry: node.attempt < Math.max(1, Number(def.maxAttempts ?? run.policy?.maxAttempts ?? this.settings.maxAttempts ?? 1)),
+      });
+      if (run.diagnostics.length > 150) run.diagnostics.splice(0, run.diagnostics.length - 150);
       node.stderr = clip(redactSecrets(stripAnsi(error?.stderr ?? '')), MAX_ERROR) || node.stderr || '';
       node.exitCode = Number.isInteger(error?.exitCode) ? error.exitCode : node.exitCode;
       const history = node.history.at(-1);
@@ -824,9 +1161,15 @@ export class OrchestratorEngine {
           nodeId, attempt, data: { error: clip(message, 1200) },
         });
       }
+      // Preserve an unmerged failed attempt only on its private branch.
+      await this.workspaces.finishNode(run, def, { failed: true }).catch(() => null);
       await this._persistRun(run);
     } finally {
       clearTimeout(timer);
+      if (idleTimer) clearTimeout(idleTimer);
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (liveTimer) clearTimeout(liveTimer);
+      delete node._liveEventAt;
       try { resolveDone?.(); } catch {}
       if (this.controllers.get(key) === entry) this.controllers.delete(key);
       if (!this.disposed) queueMicrotask(() => this._tick(runId));
@@ -836,6 +1179,76 @@ export class OrchestratorEngine {
   _isLive(run, nodeId, attempt) {
     const node = run.nodes[nodeId];
     return Boolean(node && node.status === 'running' && node.attempt === attempt);
+  }
+
+  async _maybeAutoRework(run, def, node, parsed) {
+    const currentHistory = node.history?.at(-1);
+    if (currentHistory && currentHistory.attempt === node.attempt) {
+      currentHistory.structuredResult = parsed;
+      currentHistory.verdict = parsed.verdict;
+    }
+    run.diagnostics ??= [];
+    for (const finding of (parsed.findings ?? []).slice(0, 10)) {
+      run.diagnostics.push({
+        at: this.now(), nodeId: def.id, attempt: node.attempt, kind: 'review_finding',
+        code: 'REVIEW_FINDING', severity: finding.severity || 'medium',
+        message: `${finding.title || '审查发现'}${finding.evidence ? `：${finding.evidence}` : ''}`.slice(0, 1600),
+      });
+    }
+    const targetId = String(def.feedbackTo ?? '').trim();
+    if (parsed.verdict !== 'revise') return false;
+    if (!targetId) {
+      run.diagnostics.push({ at: this.now(), nodeId: def.id, attempt: node.attempt, kind: 'review', code: 'REWORK_TARGET_MISSING', message: '审查节点返回 revise，但未配置 feedbackTo；已保留结果，不自动返工。' });
+      return false;
+    }
+    const defsById = new Map(run.workflow.nodes.map((item) => [item.id, item]));
+    const targetDef = defsById.get(targetId);
+    const ancestors = ancestorsOf(def.id, defsById);
+    if (!targetDef || targetDef.type === 'human_gate' || !ancestors.has(targetId)) {
+      run.diagnostics.push({ at: this.now(), nodeId: def.id, attempt: node.attempt, kind: 'review', code: 'INVALID_REWORK_TARGET', message: `feedbackTo「${targetId}」不是上游可返工节点；未自动返工。` });
+      return false;
+    }
+    const maxAuto = Math.max(0, Number(def.autoReworkMax ?? run.policy?.autoReworkMax ?? this.settings.autoReworkMax ?? 1));
+    const used = (run.autoReworks ?? []).filter((item) => item.from === def.id && item.target === targetId).length;
+    if (used >= maxAuto) {
+      run.diagnostics.push({ at: this.now(), nodeId: def.id, attempt: node.attempt, kind: 'review', code: 'AUTO_REWORK_LIMIT', message: `自动返工已达上限（${maxAuto} 轮），保留 revise 结果等待人工处理。` });
+      return false;
+    }
+    const at = this.now();
+    const findings = (parsed.findings ?? []).map((item) => `- [${item.severity || 'medium'}] ${item.title || '问题'}${item.evidence ? ` — ${item.evidence}` : ''}${item.suggestion ? `；建议：${item.suggestion}` : ''}`).join('\n');
+    const comment = `${parsed.summary || '自动审查要求修订'}${findings ? `\n${findings}` : ''}`.slice(0, 4000);
+    const resetIds = new Set([targetId, ...descendantsOf(targetId, defsById)]);
+    if ([...resetIds].some((id) => ['running', 'waiting_approval'].includes(run.nodes[id]?.status) && id !== def.id)) {
+      run.diagnostics.push({ at, nodeId: def.id, attempt: node.attempt, kind: 'review', code: 'REWORK_BUSY', message: '返工范围内仍有并行节点在执行，已保留结果；请稍后重试或人工退回。' });
+      return false;
+    }
+    if (run.workspaceInfo?.available) await this.workspaces.rewindToNode(run, targetId).catch(() => false);
+    for (const id of resetIds) {
+      const item = run.nodes[id];
+      if (!item) continue;
+      this._deactivateNodeArtifacts(run, id);
+      item.status = 'pending';
+      this._clearNodeForReplay(item);
+      item.artifacts = [];
+      for (const entry of item.history ?? []) {
+        if (entry.status === 'running' || entry.status === 'waiting_approval') entry.status = 'rejected';
+      }
+    }
+    run.reworkFeedback ??= {};
+    run.reworkFeedback[targetId] ??= [];
+    run.reworkFeedback[targetId].push({ from: def.id, fromTitle: def.title, comment, at, round: run.reworkFeedback[targetId].length + 1, kind: 'auto_review', findings: parsed.findings ?? [] });
+    run.autoReworks ??= [];
+    const autoRecord = { from: def.id, fromTitle: def.title, target: targetId, targetTitle: targetDef.title, round: used + 1, at, verdict: parsed.verdict, summary: parsed.summary };
+    run.autoReworks.push(autoRecord);
+    run.autoReworkHistory ??= [];
+    run.autoReworkHistory.push(autoRecord);
+    run.autoReworkCount = run.autoReworks.length;
+    run.diagnostics.push({ at, nodeId: def.id, attempt: node.attempt, kind: 'auto_rework', code: 'AUTO_REWORK', message: `自动审查要求返工：${def.title} → ${targetDef.title}（第 ${used + 1}/${maxAuto} 轮）` });
+    run.status = run.status === 'paused' ? 'paused' : 'running';
+    delete run.endedAt;
+    run.updatedAt = at;
+    this._pushEvent(run, 'review/auto-rework', `自动评审判定 revise，退回上游「${targetDef.title}」返工（第 ${used + 1}/${maxAuto} 轮）`, { nodeId: def.id, attempt: node.attempt, data: { target: targetId, round: used + 1 } });
+    return true;
   }
 
   _dependencyOutputs(run, def) {
@@ -857,7 +1270,7 @@ export class OrchestratorEngine {
   // ---------------------------------------------------------------------
   // Human gates (called only by the UI bridge)
 
-  async approveGate(runId, nodeId, comment = '') {
+  async approveGate(runId, nodeId, comment = '', options = {}) {
     await this.ready;
     const run = this.runs.get(runId);
     if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
@@ -867,6 +1280,12 @@ export class OrchestratorEngine {
     if (def.requireComment === true && !clean) {
       throw new LoopAutoGoError('该人工关口通过时必须填写审核意见/审批依据', { code: 'APPROVAL_COMMENT_REQUIRED' });
     }
+    if (def.requireChecklist === true && Array.isArray(def.checklist) && def.checklist.length) {
+      const checked = new Set((Array.isArray(options?.checkedItems) ? options.checkedItems : []).map(String));
+      if (!def.checklist.every((item) => checked.has(item))) {
+        throw new LoopAutoGoError('该人工关口启用检查清单，必须逐项确认全部项目后才能通过', { code: 'CHECKLIST_INCOMPLETE', status: 409 });
+      }
+    }
     if (TERMINAL.has(run.status)) {
       throw new LoopAutoGoError('运行已经结束，不能再审批该关口', { code: 'RUN_ENDED', status: 409 });
     }
@@ -875,7 +1294,8 @@ export class OrchestratorEngine {
       throw new LoopAutoGoError('该人工关口当前不在待审核状态', { code: 'GATE_NOT_PENDING', status: 409 });
     }
     const at = this.now();
-    node.gate = { ...node.gate, status: 'approved', decidedAt: at, decidedBy: 'user', comment: clean };
+    node.gate = { ...node.gate, status: 'approved', decidedAt: at, decidedBy: 'user', comment: clean,
+      ...(Array.isArray(options?.checkedItems) ? { checkedItems: [...new Set(options.checkedItems.map(String))] } : {}) };
     node.status = 'succeeded';
     node.endedAt = at;
     node.durationMs = Math.max(0, at - (node.startedAt ?? at));
@@ -887,7 +1307,8 @@ export class OrchestratorEngine {
       history.durationMs = node.durationMs;
     }
     run.gateHistory ??= [];
-    run.gateHistory.push({ gateId: nodeId, gateTitle: def.title, decision: 'approved', comment: clean, at, attempt: node.attempt });
+    run.gateHistory.push({ gateId: nodeId, gateTitle: def.title, decision: 'approved', comment: clean, at, attempt: node.attempt,
+      ...(Array.isArray(node.gate.checkedItems) ? { checkedItems: node.gate.checkedItems } : {}) });
     run.updatedAt = at;
     this._pushEvent(run, 'gate/approved', `人工审核通过：${def.title}${clean ? `（${clip(clean, 120)}）` : ''}`, { nodeId, attempt: node.attempt });
     await this._persistRun(run);
@@ -930,6 +1351,7 @@ export class OrchestratorEngine {
     run.reworkFeedback ??= {};
     run.reworkFeedback[target] ??= [];
     run.reworkFeedback[target].push({ from: nodeId, fromTitle: def.title, comment: clean, at, round: run.reworkFeedback[target].length + 1 });
+    if (run.workspaceInfo?.available) await this.workspaces.rewindToNode(run, target).catch(() => false);
     for (const id of resetIds) {
       const item = run.nodes[id];
       if (!item) continue;
@@ -963,7 +1385,7 @@ export class OrchestratorEngine {
   // ---------------------------------------------------------------------
   // Artifacts and report
 
-  async _collectNodeArtifacts(run, def, node, attempt, artifactDir, result) {
+  async _collectNodeArtifacts(run, def, node, attempt, artifactDir, result, workspace = run.workspace) {
     const at = this.now();
     const relativeBase = `${def.id}/attempt-${attempt}`;
     const realBase = await fs.realpath(artifactDir);
@@ -1011,7 +1433,7 @@ export class OrchestratorEngine {
         mediaType: 'text/plain', kind: 'stderr', active: true,
       }, redactSecrets(result.stderr), at);
     }
-    await this._captureGitArtifacts(run, def, node, attempt, artifactDir, relativeBase, at);
+    await this._captureGitArtifacts(run, def, node, attempt, artifactDir, relativeBase, at, workspace);
   }
 
   _recordArtifact(run, node, record) {
@@ -1029,11 +1451,11 @@ export class OrchestratorEngine {
     return record;
   }
 
-  async _captureGitArtifacts(run, def, node, attempt, artifactDir, relativeBase, at) {
+  async _captureGitArtifacts(run, def, node, attempt, artifactDir, relativeBase, at, workspace = run.workspace) {
     let isRepo = false;
     try {
       const probe = await execFileAsync('git', ['rev-parse', '--is-inside-work-tree'], {
-        cwd: run.workspace, timeout: 4000, windowsHide: true, maxBuffer: 64 * 1024,
+        cwd: workspace, timeout: 4000, windowsHide: true, maxBuffer: 64 * 1024,
       });
       isRepo = String(probe.stdout).trim() === 'true';
     } catch {
@@ -1044,7 +1466,7 @@ export class OrchestratorEngine {
     let patch = '';
     try {
       const out = await execFileAsync('git', ['status', '--porcelain=v1', '--untracked-files=all'], {
-        cwd: run.workspace, timeout: 8000, windowsHide: true, maxBuffer: 2 * 1024 * 1024,
+        cwd: workspace, timeout: 8000, windowsHide: true, maxBuffer: 2 * 1024 * 1024,
       });
       status = out.stdout ?? '';
     } catch {}
@@ -1057,7 +1479,7 @@ export class OrchestratorEngine {
     }
     try {
       const out = await execFileAsync('git', ['diff', '--binary', '--no-ext-diff', 'HEAD'], {
-        cwd: run.workspace, timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
+        cwd: workspace, timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
       });
       patch = out.stdout ?? '';
     } catch {}
@@ -1072,6 +1494,15 @@ export class OrchestratorEngine {
 
   async _finalizeRun(run) {
     const at = this.now();
+    if (run.workspaceInfo?.available) {
+      const finalized = await this.workspaces.finalizeRun(run).catch((error) => ({ merged: false, reason: error?.message ?? String(error) }));
+      run.workspaceInfo.finalized = finalized;
+      this._pushEvent(run, 'workspace/finalized', finalized.merged
+        ? `集成结果已并入原工作区分支${finalized.noChanges ? '（与基线一致）' : `：${finalized.commit.slice(0, 12)}`}`
+        : `原工作区未自动合并：${finalized.reason ?? '需要手动合并'}；集成结果保留在 ${run.workspaceInfo.integrationBranch}`, {
+        data: { ...finalized, integrationBranch: run.workspaceInfo.integrationBranch },
+      });
+    }
     const reportRel = 'final/FINAL_REPORT.md';
     const reportPath = safeJoin(path.join(this.store.artifactsDir, run.id), reportRel);
     await fs.mkdir(path.dirname(reportPath), { recursive: true });
@@ -1088,6 +1519,15 @@ export class OrchestratorEngine {
     lines.push(`- 运行 ID：\`${run.id}\``);
     lines.push(`- 工作目录：\`${run.workspace}\``);
     lines.push(`- 模板：${run.template}`);
+    if (run.traceId) lines.push(`- 诊断 trace：\`${run.traceId}\``);
+    if (run.workspaceInfo?.available) {
+      lines.push(`- 工作区隔离：Git worktree；集成分支 \`${run.workspaceInfo.integrationBranch}\`；基线 \`${run.workspaceInfo.baseCommit}\``);
+      if (run.workspaceInfo.finalized?.merged) lines.push(`- 合并回原分支：${run.workspaceInfo.finalized.noChanges ? '无额外改动' : `\`${run.workspaceInfo.finalized.commit}\``}`);
+      else if (run.workspaceInfo.finalized?.reason) lines.push(`- 合并状态：${run.workspaceInfo.finalized.reason}`);
+    } else {
+      lines.push(`- 工作区模式：shared${run.workspaceInfo?.reason ? `（${run.workspaceInfo.reason}）` : ''}`);
+    }
+    if (run.metrics?.tokens) lines.push(`- Token：${run.metrics.tokens.total}（输入 ${run.metrics.tokens.input}，输出 ${run.metrics.tokens.output}，${run.metrics.tokens.estimated} 次估算 / ${run.metrics.tokens.reported} 次供应商报告）`);
     lines.push(`- 开始：${new Date(run.startedAt).toLocaleString('zh-CN', { hour12: false })}`);
     lines.push(`- 结束：${new Date(run.endedAt ?? at).toLocaleString('zh-CN', { hour12: false })}`);
     lines.push('');
@@ -1097,16 +1537,31 @@ export class OrchestratorEngine {
     lines.push('| --- | --- | --- | --- | --- |');
     for (const def of run.workflow.nodes) {
       const node = run.nodes[def.id];
-      lines.push(`| ${escapeCell(def.title)} | ${def.type} | ${escapeCell(node.provider ?? '—')} | ${node.attempt} | ${formatDuration(node.durationMs)} |`);
+      lines.push(`| ${escapeCell(def.title)} | ${def.type} | ${escapeCell(node.provider ?? '—')} | ${node.attempt} | ${formatDuration(node.durationMs)} | ${node.status}${node.structuredResult ? ` · ${node.structuredResult.verdict}` : ''} |`);
     }
     lines.push('');
     lines.push('## 人工审核记录');
     if (run.gateHistory?.length) {
       for (const item of run.gateHistory) {
-        lines.push(`- ${new Date(item.at).toLocaleString('zh-CN', { hour12: false })} · ${item.decision === 'approved' ? '通过' : `退回 ${item.targetNodeId}`} · ${item.gateTitle}${item.comment ? `：${item.comment}` : ''}`);
+        lines.push(`- ${new Date(item.at).toLocaleString('zh-CN', { hour12: false })} · ${item.decision === 'approved' ? '通过' : `退回 ${item.targetNodeId}`} · ${item.gateTitle}${item.comment ? `：${item.comment}` : ''}${Array.isArray(item.checkedItems) && item.checkedItems.length ? ` · 已确认清单：${item.checkedItems.join('；')}` : ''}`);
       }
     } else {
       lines.push('- 本次运行未设置人工审核关口。');
+    }
+    lines.push('');
+    lines.push('## 执行证据');
+    if (run.autoReworks?.length) {
+      for (const item of run.autoReworks) lines.push(`- ${new Date(item.at).toLocaleString('zh-CN', { hour12: false })} · 自动返工（第 ${item.round} 轮）· ${item.fromTitle} → ${item.targetTitle}：${item.summary || 'revise'}`);
+    } else {
+      lines.push('- 自动评审返工：无');
+    }
+    const checkpoints = run.checkpoints ?? [];
+    if (checkpoints.length) {
+      for (const cp of checkpoints) lines.push(`- 检查点 ${cp.label || cp.id}：\`${cp.commit}\`${cp.nodeId ? `（节点 ${cp.nodeId}）` : ''}`);
+    }
+    for (const def of run.workflow.nodes) {
+      const node = run.nodes[def.id];
+      if (node.status === 'skipped') lines.push(`- 未选择分支（跳过）：${def.title}`);
     }
     lines.push('');
     lines.push('## 最终交付摘要');
@@ -1189,6 +1644,7 @@ export class OrchestratorEngine {
     if (this._controllerEntries(runId).length) {
       throw new LoopAutoGoError('仍有子进程尚未确认退出，暂不能删除该运行', { code: 'RUN_STOPPING', status: 409 });
     }
+    await this.workspaces.disposeRun(run).catch(() => {});
     this.runs.delete(runId);
     this._tickAgain.delete(runId);
     const artifactRoot = path.resolve(this.store.artifactsDir, runId);
@@ -1249,6 +1705,8 @@ function customTemplateSummary(record) {
     description: { zh: description, en: description },
     bestFor: { zh: description, en: description },
     tags: ['custom'],
+    version: Math.max(1, Number(record.version) || 1),
+    params: normalizeTemplateParams(record.params ?? []),
     nodeCount: nodes.length,
     gateCount: nodes.filter((node) => node?.type === 'human_gate').length,
     createdAt: record.createdAt,
@@ -1267,7 +1725,7 @@ function templateRecordView(record) {
 
 export function runSummary(run) {
   const nodes = Object.values(run.nodes ?? {});
-  const done = nodes.filter((node) => ['succeeded', 'failed', 'cancelled'].includes(node.status)).length;
+  const done = nodes.filter((node) => ['succeeded', 'failed', 'cancelled', 'skipped'].includes(node.status)).length;
   const pendingGates = [];
   for (const def of run.workflow?.nodes ?? []) {
     const node = run.nodes[def.id];
@@ -1287,6 +1745,10 @@ export function runSummary(run) {
     createdAt: run.createdAt, updatedAt: run.updatedAt, startedAt: run.startedAt, endedAt: run.endedAt,
     progress: { done, total: nodes.length },
     pendingGates, providers,
+    workspaceInfo: run.workspaceInfo ?? { mode: 'shared', available: false },
+    autoReworkCount: run.autoReworks?.length ?? 0,
+    budgetExceeded: run.budgetExceeded === true,
+    usage: run.metrics?.tokens ?? { input: 0, output: 0, total: 0 },
     artifactCount: (run.artifacts ?? []).filter((artifact) => artifact.active !== false).length,
     source: run.source,
   };
@@ -1320,7 +1782,7 @@ function sanitizeComment(comment) {
  * and global settings can reach this function. The command is intentionally
  * authored by a human/agent in a custom workflow, not built from model output.
  */
-async function runScriptNode({ command, workspace, artifactDir, signal }) {
+async function runScriptNode({ command, workspace, artifactDir, signal, onStdout, onStderr, onActivity }) {
   const isWindows = process.platform === 'win32';
   const started = Date.now();
   const proc = await runProcess({
@@ -1330,6 +1792,7 @@ async function runScriptNode({ command, workspace, artifactDir, signal }) {
     env: { LOOPAUTOGO_ARTIFACT_DIR: artifactDir },
     stdinText: null,
     signal,
+    onStdout, onStderr, onActivity,
     // cmd.exe must receive the authored command verbatim. Letting Node quote
     // the /c argument turns embedded quotes into backslash escapes that cmd
     // does not interpret, silently invoking a different command.

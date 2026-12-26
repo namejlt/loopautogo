@@ -55,6 +55,10 @@ async function dispatch(engine, body) {
       return engine.getPlan(requireString(body.planId, 'planId'));
     case 'getTemplate':
       return engine.getCustomTemplate(requireString(body.templateId, 'templateId'));
+    case 'diagnostics':
+      return engine.getDiagnostics(body.runId ? requireString(body.runId, 'runId') : undefined);
+    case 'getMetrics':
+      return engine.getMetrics();
     case 'saveTemplate':
       if (!body.workflow || typeof body.workflow !== 'object' || Array.isArray(body.workflow)) {
         throw new LoopAutoGoError('workflow 必须是对象', { code: 'BAD_REQUEST' });
@@ -63,6 +67,7 @@ async function dispatch(engine, body) {
         ...(body.templateId ? { id: optionalString(body.templateId, 'templateId', 40) } : {}),
         title: optionalString(body.title, 'title', 80) ?? '',
         description: optionalString(body.description, 'description', 500) ?? '',
+        ...(body.params !== undefined ? { params: body.params } : {}),
         workflow: body.workflow,
       });
     case 'deleteTemplate':
@@ -76,6 +81,7 @@ async function dispatch(engine, body) {
         template: optionalString(body.template, 'template', 40),
         provider: optionalString(body.provider, 'provider', 40),
         includeApproval: body.includeApproval !== false,
+        ...(body.variables && typeof body.variables === 'object' && !Array.isArray(body.variables) ? { variables: body.variables } : {}),
         maxParallel: body.maxParallel,
         source: body.source && typeof body.source === 'object'
           ? { kind: body.source.kind, sessionId: body.source.sessionId, excerpt: body.source.excerpt }
@@ -86,7 +92,8 @@ async function dispatch(engine, body) {
     case 'control':
       return engine.control(requireString(body.runId, 'runId'), requireString(body.op, 'op'));
     case 'approveGate':
-      return engine.approveGate(requireString(body.runId, 'runId'), requireString(body.nodeId, 'nodeId'), optionalString(body.comment, 'comment', 4000));
+      return engine.approveGate(requireString(body.runId, 'runId'), requireString(body.nodeId, 'nodeId'), optionalString(body.comment, 'comment', 4000),
+        Array.isArray(body.checkedItems) ? { checkedItems: body.checkedItems.map(String) } : {});
     case 'rejectGate':
       return engine.rejectGate(requireString(body.runId, 'runId'), requireString(body.nodeId, 'nodeId'), {
         targetNodeId: optionalString(body.targetNodeId, 'targetNodeId', 80),

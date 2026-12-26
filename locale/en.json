@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "loopautogo",
-    "description": "Turn a conversation into a multi-agent workflow that runs Claude Code, Codex, OpenCode and other CLIs in parallel, pauses at human approval gates for pass or rework, and collects final artifacts. Includes a management page for executors, concurrency, timeouts, retries and review policy."
+    "description": "Launch multi-agent R&D orchestration from a DeepSeek conversation: ten built-in workflows and parameterized custom templates, Git worktree isolation for parallel writers with checkpoints and safe merges, live logs and heartbeats, structured automatic review rework, conditional routing, human approval evidence checklists, token budgets and diagnostics."
   },
   "panel": {
     "title": "loopautogo"

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "loopautogo",
-    "description": "从对话生成多 Agent 编排任务，自动并行运行 Claude Code、Codex、OpenCode 等 CLI，在人工审核关口停下等待通过或退回返工，并收集最终产物。内嵌管理界面，可配置执行器、并发、超时、重试与审核流程。"
+    "description": "从 DeepSeek 对话直接发起多 Agent 研发编排：10 个内置流程与参数化自定义模板，Git worktree 隔离并行写者、检查点和安全合并，实时日志与心跳，结构化自动评审返工，条件路由，人工审核证据清单，Token 预算和诊断，可配置执行器与采集最终产物。"
   },
   "panel": {
     "title": "loopautogo"

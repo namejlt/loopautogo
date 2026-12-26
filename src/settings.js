@@ -31,6 +31,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoResumeInterrupted: false,
   defaultWorkspace: '',
   mockDelayMs: 120,
+  // LoopAutoGo 0.3: execution / budget / rework behavior. All defaults keep
+  // the 0.2 behavior unless the user opts into a different value.
+  workspaceMode: 'auto',
+  idleTimeoutSec: 300,
+  autoReworkMax: 1,
+  maxTokensPerRun: 0,
   providers: {
     'claude-code': { enabled: true, executable: '', model: '', permission: 'acceptEdits' },
     codex: { enabled: true, executable: '', model: '', permission: 'workspace-write' },
@@ -70,6 +76,25 @@ export function validateSettings(input, { base = DEFAULT_SETTINGS } = {}) {
   }
   if (value.mockDelayMs !== undefined) {
     merged.mockDelayMs = requireInt(value.mockDelayMs, 'mockDelayMs', 0, 10000);
+  }
+  if (value.workspaceMode !== undefined) {
+    if (!['auto', 'shared'].includes(value.workspaceMode)) {
+      throw new LoopAutoGoError('workspaceMode 必须是 auto 或 shared', { code: 'INVALID_SETTINGS' });
+    }
+    merged.workspaceMode = value.workspaceMode;
+  }
+  if (value.idleTimeoutSec !== undefined) {
+    merged.idleTimeoutSec = requireInt(value.idleTimeoutSec, 'idleTimeoutSec', 30, 3600);
+  }
+  if (value.autoReworkMax !== undefined) {
+    merged.autoReworkMax = requireInt(value.autoReworkMax, 'autoReworkMax', 0, 3);
+  }
+  if (value.maxTokensPerRun !== undefined) {
+    const budget = requireInt(value.maxTokensPerRun, 'maxTokensPerRun', 0, 100000000);
+    if (budget !== 0 && budget < 1000) {
+      throw new LoopAutoGoError('maxTokensPerRun 必须是 0（不限制）或 1000–100000000 的整数', { code: 'INVALID_SETTINGS' });
+    }
+    merged.maxTokensPerRun = budget;
   }
   for (const key of ['autoStartPlans', 'allowScriptNodes', 'autoResumeInterrupted']) {
     if (value[key] !== undefined) {
@@ -138,6 +163,9 @@ export function publicSettings(settings) {
 }
 
 function requireInt(value, name, min, max) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) {
+    throw new LoopAutoGoError(`${name} 必须是 ${min}–${max} 的整数`, { code: 'INVALID_SETTINGS' });
+  }
   const number = typeof value === 'number' ? value : Number(value);
   if (!Number.isInteger(number) || number < min || number > max) {
     throw new LoopAutoGoError(`${name} 必须是 ${min}–${max} 的整数`, { code: 'INVALID_SETTINGS' });

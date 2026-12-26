@@ -7,7 +7,7 @@ import { BUILTIN_TEMPLATE_IDS } from './templates.js';
 
 const ACTIONS = [
   'plan_from_conversation', 'plan_from_workflow', 'templates', 'save_template', 'delete_template',
-  'start', 'status', 'list', 'control', 'artifacts', 'read_artifact',
+  'start', 'status', 'list', 'control', 'artifacts', 'read_artifact', 'diagnostics',
 ];
 
 /**
@@ -22,6 +22,7 @@ export function createLoopAutoGoTool({ engine, ctx }) {
       'Use action "plan_from_conversation" to read the real user turns from this DSH session, choose a built-in or saved custom template, generate its DAG, and start it when requested.',
       `Built-in templates: ${BUILTIN_TEMPLATE_IDS.join(', ')}. Use "templates" to inspect them and any saved custom templates; "save_template" validates and saves a reusable workflow skeleton with {{goal}}, {{title}}, {{conversation}} placeholders.`,
       'Use "status"/"artifacts"/"read_artifact" to inspect progress and retrieve deliverables. "control" can pause, resume, cancel or retry.',
+      'Use "diagnostics" for redacted failure records, checkpoints and workspace state. Agent output may include a ```loopautogo-result JSON fence for structured verdicts, findings, checks and routing labels.',
       'Human approval gates NEVER auto-approve here. At a gate, tell the user to review in the loopautogo panel (left sidebar). The agent cannot approve or reject gates.',
     ].join(' '),
     parameters: {
@@ -40,6 +41,8 @@ export function createLoopAutoGoTool({ engine, ctx }) {
         templateId: { type: 'string', description: 'For save_template: optional existing custom template id to update (omit to create). For delete_template: required custom template id.' },
         title: { type: 'string', description: 'For save_template: display name (1-80 chars).' },
         description: { type: 'string', description: 'For save_template: short explanation of when to use the template.' },
+        params: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'For save_template: optional reusable parameter schema [{key,label,description,default,required}]; use {{key}} in workflow strings.' },
+        variables: { type: 'object', additionalProperties: true, description: 'For plan_from_conversation with a custom template: string parameter values keyed by params.key.' },
         planId: { type: 'string', description: 'Plan id for start.' },
         runId: { type: 'string', description: 'Run id for status, control, artifacts or read_artifact.' },
         op: { type: 'string', enum: ['pause', 'resume', 'cancel', 'retry'], description: 'Control operation. retry is for failed/cancelled runs.' },
@@ -55,7 +58,7 @@ export function createLoopAutoGoTool({ engine, ctx }) {
       },
     },
     isConcurrencySafe(args) {
-      return ['status', 'list', 'artifacts', 'read_artifact', 'templates'].includes(args?.action);
+      return ['status', 'list', 'artifacts', 'read_artifact', 'templates', 'diagnostics'].includes(args?.action);
     },
     async execute(args, exec) {
       await engine.ready;
@@ -75,10 +78,11 @@ export function createLoopAutoGoTool({ engine, ctx }) {
             ...(typeof args.templateId === 'string' && args.templateId.trim() ? { id: args.templateId } : {}),
             title: typeof args.title === 'string' ? args.title : '',
             description: typeof args.description === 'string' ? args.description : '',
+            ...(Array.isArray(args.params) ? { params: args.params } : {}),
             workflow: args.workflow,
           });
           return cleanJson({
-            template: { id: saved.id, title: saved.title, description: saved.description, nodeCount: saved.nodeCount, gateCount: saved.gateCount },
+            template: { id: saved.id, title: saved.title, description: saved.description, version: saved.version, params: saved.params ?? [], nodeCount: saved.nodeCount, gateCount: saved.gateCount },
             next: `已保存自定义模板 ${saved.id}。使用 loopautogo action=plan_from_conversation template=${saved.id} 生成计划。`,
           });
         }
@@ -95,6 +99,10 @@ export function createLoopAutoGoTool({ engine, ctx }) {
           return { run: compactRun(run, true) };
         }
         if (action === 'list') return await listView(engine, args.limit);
+        if (action === 'diagnostics') {
+          if (args.runId) return cleanJson(await engine.getDiagnostics(requireString(args.runId, 'runId')));
+          return cleanJson({ metrics: engine.getMetrics(), runs: (await engine.listRuns()).slice(0, 20) });
+        }
         if (action === 'control') {
           const run = await engine.control(requireString(args.runId, 'runId'), requireString(args.op, 'op'));
           return { run: compactRun(run) };
@@ -152,6 +160,7 @@ async function planFromConversation(args, exec, engine, ctx) {
     template: args.template,
     provider: args.provider,
     includeApproval: args.includeApproval !== false,
+    ...(args.variables && typeof args.variables === 'object' && !Array.isArray(args.variables) ? { variables: args.variables } : {}),
     source: { kind: 'conversation', sessionId: agentId, excerpt: turns.slice(0, 2400) },
   });
   const shouldStart = args.start === undefined ? settings.autoStartPlans : args.start === true;
@@ -234,6 +243,9 @@ export function compactRun(run, detailed = false) {
       ...(node.error ? { error: stringTail(node.error, 900) } : {}),
       ...(node.lastError && node.status === 'pending' ? { lastError: stringTail(node.lastError, 600) } : {}),
       ...(node.gate ? { gate: { status: node.gate.status, comment: node.gate.comment, createdAt: node.gate.createdAt, decidedAt: node.gate.decidedAt } } : {}),
+      ...(node.workspaceAccess ? { workspaceAccess: node.workspaceAccess } : {}),
+      ...(node.checkpoint ? { checkpoint: { commit: node.checkpoint.commit, branch: node.checkpoint.branch, changedFiles: node.checkpoint.changedFiles?.length ?? undefined, insertions: node.checkpoint.insertions, deletions: node.checkpoint.deletions } } : {}),
+      ...(node.structuredResult ? { result: { verdict: node.structuredResult.verdict, summary: node.structuredResult.summary, route: node.structuredResult.route, findings: node.structuredResult.findings, checks: node.structuredResult.checks } } : {}),
       artifacts: (node.artifacts ?? []).length,
       ...(detailed && node.output ? { outputExcerpt: stringTail(node.output, 700) } : {}),
     };
@@ -244,7 +256,7 @@ export function compactRun(run, detailed = false) {
     template: run.template, ...(run.templateName ? { templateName: run.templateName } : {}), workspace: run.workspace,
     createdAt: run.createdAt, updatedAt: run.updatedAt, startedAt: run.startedAt, endedAt: run.endedAt,
     progress: {
-      done: Object.values(run.nodes).filter((node) => ['succeeded', 'failed', 'cancelled'].includes(node.status)).length,
+      done: Object.values(run.nodes).filter((node) => ['succeeded', 'failed', 'cancelled', 'skipped'].includes(node.status)).length,
       total: Object.keys(run.nodes).length,
     },
     nodes,
@@ -256,9 +268,14 @@ export function compactRun(run, detailed = false) {
           nodeId: id, title: def?.title ?? id, instructions: def?.instructions ?? '', rejectTo: def?.rejectTo,
           checklist: Array.isArray(def?.checklist) ? def.checklist : [],
           requireComment: def?.requireComment === true,
+          requireChecklist: def?.requireChecklist === true,
         };
       }),
     artifacts: artifactList(null, run),
+    workspaceInfo: run.workspaceInfo ?? undefined,
+    autoReworkCount: run.autoReworks?.length ?? 0,
+    budgetExceeded: run.budgetExceeded === true,
+    tokenUsage: run.metrics?.tokens ?? undefined,
     eventsTail: (run.events ?? []).slice(-10).map((event) => ({ seq: event.seq, type: event.type, nodeId: event.nodeId, message: event.message })),
     ...(detailed ? {
       gateHistory: run.gateHistory ?? [],
@@ -281,10 +298,12 @@ async function listView(engine, limitInput) {
     engine.listRuns(), engine.listPlans(), engine.detectProviders(false), engine.listTemplates(),
   ]);
   return cleanJson({
+    metrics: engine.getMetrics(),
     runs: runs.slice(0, limit),
     plans: plans.slice(0, limit),
     templates: templates.map((item) => ({
-      id: item.id, builtin: item.builtin, name: item.name?.zh ?? item.name?.en ?? item.id, nodeCount: item.nodeCount, gateCount: item.gateCount,
+      id: item.id, builtin: item.builtin, name: item.name?.zh ?? item.name?.en ?? item.id, version: item.version ?? 1,
+      params: item.params ?? [], nodeCount: item.nodeCount, gateCount: item.gateCount,
     })),
     providers: providers.map((item) => ({ id: item.id, available: item.available, enabled: item.enabled, installed: item.installed, version: item.version, reason: item.reason })),
   });

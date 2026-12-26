@@ -7,12 +7,25 @@ import { safeJoin } from '../store.js';
  * Deterministic in-process executor for acceptance tests and UI demos.
  * It never contacts a model and labels all output as simulated.
  */
-export async function runMock({ prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings }) {
+export async function runMock({ prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings, onStdout }) {
   const delay = Math.max(0, Math.min(10_000, Number(settings?.mockDelayMs ?? 120)));
-  await sleepAbortable(delay, signal);
   const title = nodeDef.title;
   const role = nodeDef.role;
-  const output = mockText({ role, title, goal, attempt, prompt });
+  const body = mockText({ role, title, goal, attempt, prompt });
+  // A valid structured pass block is part of the simulated reply. It lets the
+  // zero-cost mock path exercise verdicts, routing and automatic rework limits
+  // without claiming a real model was called.
+  const output = `${body}\n\n\`\`\`loopautogo-result\n${JSON.stringify({ verdict: 'pass', summary: '模拟节点完成，无阻塞问题', route: [], findings: [], checks: [{ name: '本地验收链路', status: 'pass', evidence: 'mock executor 完成' }] })}\n\`\`\`\n`;
+  if (typeof onStdout === 'function' && delay > 0) {
+    const lines = output.split(/(?<=\n)/);
+    const slice = Math.max(1, Math.ceil(delay / lines.length));
+    for (const line of lines) {
+      await sleepAbortable(Math.min(slice, delay), signal);
+      onStdout(line);
+    }
+  } else {
+    await sleepAbortable(delay, signal);
+  }
   for (const contract of nodeDef.artifacts ?? []) {
     const target = safeJoin(artifactDir, contract.path);
     await fs.mkdir(path.dirname(target), { recursive: true });

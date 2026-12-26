@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="760" viewBox="0 0 1400 760" role="img" aria-labelledby="title desc">
+  <title id="title">loopautogo worktree 隔离、合并与人工审批示意</title>
+  <desc id="desc">原项目 main 保持不变；运行时创建集成分支和每个写节点的独立 worktree；节点完成后在锁内合并，失败冲突保留；人工审批后快进原分支并清理工作树。</desc>
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#07111f"/><stop offset="1" stop-color="#12243a"/></linearGradient>
+    <marker id="arrow2" markerWidth="11" markerHeight="11" refX="8" refY="5.5" orient="auto"><path d="M0 0 11 5.5 0 11z" fill="#7dd3fc"/></marker>
+    <marker id="arrowWarn" markerWidth="11" markerHeight="11" refX="8" refY="5.5" orient="auto"><path d="M0 0 11 5.5 0 11z" fill="#fbbf24"/></marker>
+    <style>
+      text{font-family:"Microsoft YaHei","Segoe UI",sans-serif;fill:#e2e8f0}.title{font-size:36px;font-weight:700;fill:#f8fafc}.sub{font-size:17px;fill:#94a3b8}
+      .lane{font-size:19px;font-weight:700;fill:#f1f5f9}.code{font-family:ui-monospace,Consolas,monospace;font-size:14px;fill:#a5f3fc}.body{font-size:15px;fill:#b6c5d8}
+      .label{font-size:13px;font-weight:700;fill:#67e8f9}.warn{font-size:13px;font-weight:700;fill:#fcd34d}.muted{font-size:13px;fill:#8195ad}
+    </style>
+  </defs>
+  <rect width="1400" height="760" rx="24" fill="url(#bg2)"/><circle cx="1300" cy="40" r="180" fill="#0d9488" opacity=".09"/>
+  <text x="56" y="68" class="label">LOOPAUTOGO · EXECUTION SAFETY</text>
+  <text x="56" y="118" class="title">把并行 Agent 的改动关进 Git worktree</text>
+  <text x="56" y="152" class="sub">只有集成锁和人工审批能改变交付分支；冲突不会被静默覆盖或丢失。</text>
+
+  <!-- original repo -->
+  <rect x="56" y="206" width="264" height="198" rx="18" fill="#0c1b2e" stroke="#3b82f6" stroke-width="2"/>
+  <text x="80" y="242" class="label">原项目 checkout</text><text x="80" y="278" class="lane">main</text><text x="80" y="308" class="body">保持不动，直到运行成功</text><text x="80" y="332" class="body">才 fast-forward 合并；</text><text x="80" y="356" class="body">等待审核期间可继续手头工作。</text><text x="80" y="386" class="code">baseCommit = 9aa56ed…</text>
+  <!-- integration -->
+  <rect x="480" y="206" width="390" height="198" rx="18" fill="#0c1e2d" stroke="#14b8a6" stroke-width="2"/>
+  <text x="504" y="242" class="label">运行级集成分支 · 串行合并锁</text><text x="504" y="278" class="lane">loopautogo/&lt;run&gt;/integration</text>
+  <text x="504" y="308" class="body">只接收已完成并提交的节点分支；</text><text x="504" y="332" class="body">每次合并生成 checkpoint 与指标。</text><text x="504" y="356" class="body">退回 / 自动返工按范围 rewind 到基线。</text><text x="504" y="386" class="code">合并队列：A ─✓→ B ─✓→ C</text>
+  <!-- approval -->
+  <rect x="1044" y="206" width="298" height="198" rx="18" fill="#282313" stroke="#eab308" stroke-width="2"/>
+  <text x="1068" y="242" class="warn">人工审核关口</text><text x="1068" y="278" class="lane">checklist + 审批依据</text><text x="1068" y="308" class="body">后端强制逐项勾选与评论；</text><text x="1068" y="332" class="body">通过 → 汇总并快进原分支；</text><text x="1068" y="356" class="body">退回 → 重置目标及下游节点。</text><text x="1068" y="386" class="muted">push 到远端由用户自行进行</text>
+  <path d="M320 305 H470" stroke="#7dd3fc" stroke-width="3" marker-end="url(#arrow2)"/><text x="340" y="292" class="muted">成功后快进</text>
+  <path d="M870 305 H1034" stroke="#fbbf24" stroke-width="3" marker-end="url(#arrowWarn)"/><text x="896" y="292" class="warn">等待决定</text>
+
+  <!-- parallel writers -->
+  <text x="56" y="456" class="label">并行写节点：各自从当时 integration 基线创建分支与独立目录</text>
+  <g><rect x="56" y="482" width="390" height="152" rx="18" fill="#111c31" stroke="#8b5cf6" stroke-width="1.6"/><text x="80" y="515" class="code">loopautogo/&lt;run&gt;/alpha-8c21</text><text x="80" y="548" class="body">worktree A · alpha.txt 由 alpha 创建</text><text x="80" y="576" class="body">完成 → commit checkpoint → 入合并锁</text><text x="80" y="604" class="muted">独立 cwd；artifactDir 只读/写授权分离</text></g>
+  <g><rect x="480" y="482" width="390" height="152" rx="18" fill="#111c31" stroke="#8b5cf6" stroke-width="1.6"/><text x="504" y="515" class="code">loopautogo/&lt;run&gt;/beta-3f90</text><text x="504" y="548" class="body">worktree B · beta.txt 由 beta 创建</text><text x="504" y="576" class="body">完成 → commit checkpoint → 入合并锁</text><text x="504" y="604" class="muted">与前一个节点不共享可写文件</text></g>
+  <path d="M251 474 Q300 448 400 400" fill="none" stroke="#14b8a6" stroke-width="2.4" stroke-dasharray="7 6" marker-end="url(#arrow2)"/>
+  <path d="M675 474 Q720 448 800 400" fill="none" stroke="#14b8a6" stroke-width="2.4" stroke-dasharray="7 6" marker-end="url(#arrow2)"/>
+  <!-- conflict -->
+  <rect x="900" y="482" width="442" height="152" rx="18" fill="#2a1d16" stroke="#f59e0b" stroke-width="1.6"/>
+  <text x="924" y="515" class="warn">MERGE_CONFLICT · 不自动覆盖</text>
+  <text x="924" y="548" class="body">两个写节点修改同一 tracked 文件 → 后者合并冲突：</text><text x="924" y="576" class="body">保留分支与 worktree 现场，节点 failed，checkpoint 标冲突；</text><text x="924" y="604" class="body">原项目文件不变，由人检查 / 修订后另起任务或手工合并。</text>
+  <text x="56" y="690" class="muted">非 Git 工作区自动回退 shared 模式并记录原因；无 HEAD / 非普通文件布局同样不会静默假定隔离。</text>
+  <text x="56" y="724" class="muted">功能示意图 · 非界面截图 · loopautogo 0.3.0</text>
+</svg>

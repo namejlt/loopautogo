@@ -8,7 +8,7 @@ const MAX_STDERR = 96 * 1024;
  * Spawn a native executable without a shell and capture bounded, independently
  * drained stdout/stderr. Cancellation terminates the owned process tree.
  */
-export function runProcess({ file, args = [], cwd, env, stdinText, signal, wrapper = false, comspec, windowsVerbatimArguments = false }) {
+export function runProcess({ file, args = [], cwd, env, stdinText, signal, wrapper = false, comspec, windowsVerbatimArguments = false, onStdout, onStderr, onActivity, onSpawn }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason ?? abortError());
@@ -52,6 +52,7 @@ export function runProcess({ file, args = [], cwd, env, stdinText, signal, wrapp
     let graceTimer = null;
     let killFallbackTimer = null;
     let ownedPid = child.pid;
+    try { onSpawn?.({ pid: ownedPid }); } catch {}
 
     const killOwnedTree = () => {
       if (!ownedPid) return;
@@ -117,6 +118,8 @@ export function runProcess({ file, args = [], cwd, env, stdinText, signal, wrapp
       } else {
         stdout += chunk;
       }
+      try { onActivity?.('stdout'); } catch {}
+      try { onStdout?.(chunk); } catch {}
     });
     child.stderr.on('data', (chunk) => {
       stderr += chunk;
@@ -125,6 +128,8 @@ export function runProcess({ file, args = [], cwd, env, stdinText, signal, wrapp
         // Keep the tail: diagnostics are usually emitted last.
         stderr = stderr.slice(-MAX_STDERR);
       }
+      try { onActivity?.('stderr'); } catch {}
+      try { onStderr?.(chunk); } catch {}
     });
     child.on('error', (error) => {
       if (settled) return;

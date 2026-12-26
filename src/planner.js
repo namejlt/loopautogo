@@ -4,13 +4,13 @@ import { DEFAULT_SETTINGS, PROVIDER_IDS } from './settings.js';
 import {
   buildBuiltinTemplateNodes, builtinTemplateSummaries, resolveBuiltinTemplateId, stripApprovalGates,
 } from './templates.js';
+import { buildResultProtocolInstructions } from './result-protocol.js';
 
 const NODE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/;
 const ARTIFACT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const PROVIDERS = new Set(['auto', 'mock', ...PROVIDER_IDS]);
 const NODE_TYPES = new Set(['agent', 'human_gate', 'script']);
 const TEMPLATE_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-const PLACEHOLDER = /\{\{\s*(goal|conversation|title)\s*\}\}/g;
 
 /**
  * Extract task-bearing turns from DSH session events: a human user message or
@@ -130,6 +130,11 @@ export function generatePlanFromBrief(input = {}, settingsInput = DEFAULT_SETTIN
     nodeTimeoutSec: clampInt(input.nodeTimeoutSec, 10, 7200, settings.nodeTimeoutSec ?? 1800),
     maxAttempts: clampInt(input.maxAttempts, 1, 5, settings.maxAttempts ?? 2),
     allowScripts: false,
+    workspaceMode: normalizeWorkspaceMode(input.workspaceMode, settings.workspaceMode),
+    idleTimeoutSec: clampInt(input.idleTimeoutSec, 30, 3600, settings.idleTimeoutSec ?? 300),
+    autoReworkMax: clampInt(input.autoReworkMax, 0, 3, settings.autoReworkMax ?? 1),
+    maxTokensPerRun: normalizeTokenBudget(input.maxTokensPerRun, settings.maxTokensPerRun ?? 0),
+    joinRule: normalizeJoinRule(input.joinRule),
   };
   const source = makeSource(input, conversation);
   const nodes = buildBuiltinTemplateNodes(templateId, { provider, includeApproval });
@@ -151,7 +156,7 @@ export function generatePlanFromBrief(input = {}, settingsInput = DEFAULT_SETTIN
  * as runtime plans. Placeholders {{goal}}, {{title}}, {{conversation}} are
  * resolved only when the template is instantiated.
  */
-export function validateCustomTemplateWorkflow(rawWorkflow, settingsInput = DEFAULT_SETTINGS) {
+export function validateCustomTemplateWorkflow(rawWorkflow, settingsInput = DEFAULT_SETTINGS, paramsInput = []) {
   if (!rawWorkflow || typeof rawWorkflow !== 'object' || Array.isArray(rawWorkflow)) {
     throw invalid('自定义模板的 workflow 必须是对象');
   }
@@ -169,13 +174,17 @@ export function validateCustomTemplateWorkflow(rawWorkflow, settingsInput = DEFA
   if (bytes > 64 * 1024) {
     throw new LoopAutoGoError('自定义模板 workflow 过大（上限 64 KiB）', { code: 'TEMPLATE_TOO_LARGE' });
   }
+  const params = normalizeTemplateParams(paramsInput);
+  const sampleVariables = {};
+  for (const param of params) sampleVariables[param.key] = param.default || `示例${param.key}`;
   const probe = instantiateCustomTemplate(
-    { id: 'custom-preview', title: '示例流程', workflow },
-    { goal: '示例研发目标', conversation: '示例对话上下文（保存时校验）', provider: 'auto' },
+    { id: 'custom-preview', title: '示例流程', workflow, params },
+    { goal: '示例研发目标', conversation: '示例对话上下文（保存时校验）', provider: 'auto', variables: sampleVariables },
     settingsInput,
   );
   return {
     workflow,
+    params,
     summary: {
       nodeCount: probe.nodes.length,
       gateCount: probe.nodes.filter((node) => node.type === 'human_gate').length,
@@ -205,11 +214,12 @@ export function instantiateCustomTemplate(template, input = {}, settingsInput = 
   const effectiveGoal = goal || titleFromGoal(conversation, '完成对话中的开发任务');
   const title = String(input.title ?? '').trim().slice(0, 120) || titleFromGoal(effectiveGoal);
   const provider = PROVIDERS.has(input.provider) ? input.provider : PROVIDERS.has(settings.defaultProvider) ? settings.defaultProvider : 'auto';
+  const params = normalizeTemplateParams(template.params);
+  const supplied = normalizeTemplateVariables(input.variables, params);
+  const variables = { goal: effectiveGoal, title, conversation, ...supplied };
   let raw;
   try {
-    raw = substituteVariables(structuredClone(template.workflow), {
-      goal: effectiveGoal, title, conversation,
-    });
+    raw = substituteVariables(structuredClone(template.workflow), variables);
   } catch {
     throw invalid('自定义模板 workflow 必须是可序列化的 JSON 对象');
   }
@@ -223,7 +233,7 @@ export function instantiateCustomTemplate(template, input = {}, settingsInput = 
     }
   }
   const policy = raw.policy && typeof raw.policy === 'object' && !Array.isArray(raw.policy) ? { ...raw.policy } : {};
-  for (const key of ['maxParallel', 'nodeTimeoutSec', 'maxAttempts']) {
+  for (const key of ['maxParallel', 'nodeTimeoutSec', 'maxAttempts', 'workspaceMode', 'idleTimeoutSec', 'autoReworkMax', 'maxTokensPerRun', 'joinRule']) {
     if (input[key] !== undefined) policy[key] = input[key];
   }
   let base = validateWorkflow({
@@ -246,6 +256,55 @@ export function instantiateCustomTemplate(template, input = {}, settingsInput = 
   return base;
 }
 
+/**
+ * Validate optional reusable template parameters. Values are strings supplied
+ * by the planning request; goal/title/conversation are reserved built-ins.
+ */
+export function normalizeTemplateParams(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 12) throw invalid('模板 params 必须是最多 12 项的数组');
+  const out = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw invalid('模板参数定义必须是对象');
+    const key = typeof entry.key === 'string' ? entry.key.trim() : '';
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(key)) throw invalid(`模板参数 key 不合法：${key}`);
+    if (['goal', 'title', 'conversation'].includes(key)) throw invalid(`模板参数 key 为保留字：${key}`);
+    if (seen.has(key)) throw invalid(`模板参数 key 重复：${key}`);
+    seen.add(key);
+    const label = (typeof entry.label === 'string' ? entry.label.trim().slice(0, 80) : '') || key;
+    const description = typeof entry.description === 'string' ? entry.description.trim().slice(0, 400) : '';
+    const defaultValue = entry.default === undefined || entry.default === null ? '' : String(entry.default).slice(0, 4000);
+    if (entry.required !== undefined && typeof entry.required !== 'boolean') throw invalid(`模板参数 ${key}.required 必须是布尔值`);
+    out.push({ key, label, description, default: defaultValue, required: entry.required === true });
+  }
+  return out;
+}
+
+function normalizeTemplateVariables(raw, params) {
+  const out = {};
+  if (raw !== undefined && raw !== null) {
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw invalid('variables 必须是对象');
+    const allowed = new Set(params.map((param) => param.key));
+    for (const [key, value] of Object.entries(raw)) {
+      if (!allowed.has(key)) throw invalid(`未知模板变量：${key}`);
+      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+        throw invalid(`模板变量 ${key} 必须是字符串、数字或布尔值`);
+      }
+      const valueText = String(value);
+      if (valueText.length > 4000) throw invalid(`模板变量 ${key} 超过 4000 个字符`);
+      out[key] = valueText;
+    }
+  }
+  for (const param of params) {
+    if (!Object.hasOwn(out, param.key) && param.default !== '') out[param.key] = param.default;
+    if (param.required && !String(out[param.key] ?? '').trim()) {
+      throw new LoopAutoGoError(`缺少必需模板变量：${param.label || param.key}（${param.key}）`, { code: 'TEMPLATE_VARIABLE_REQUIRED' });
+    }
+  }
+  return out;
+}
+
 function makeSource(input, conversation) {
   return {
     kind: input.source?.kind === 'conversation' ? 'conversation' : 'brief',
@@ -255,19 +314,24 @@ function makeSource(input, conversation) {
 }
 
 function substituteVariables(value, variables) {
-  if (typeof value === 'string') {
-    return value.replace(PLACEHOLDER, (_match, key) => variables[key] ?? '');
-  }
-  if (Array.isArray(value)) return value.map((item) => substituteVariables(item, variables));
-  if (value && typeof value === 'object') {
-    const out = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-      out[key] = substituteVariables(item, variables);
+  const keys = Object.keys(variables).filter((key) => /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(key));
+  const pattern = keys.length ? new RegExp(`\\{\\{\\s*(${keys.join('|')})\\s*\\}\\}`, 'g') : null;
+  return walk(value);
+  function walk(input) {
+    if (typeof input === 'string') {
+      return pattern ? input.replace(pattern, (_match, key) => variables[key] ?? '') : input;
     }
-    return out;
+    if (Array.isArray(input)) return input.map(walk);
+    if (input && typeof input === 'object') {
+      const out = {};
+      for (const [key, item] of Object.entries(input)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        out[key] = walk(item);
+      }
+      return out;
+    }
+    return input;
   }
-  return value;
 }
 
 /**
@@ -301,7 +365,6 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
       if (typeof dep !== 'string' || !dep) throw invalid(`节点 ${id} 的依赖无效`);
       if (dep === id) throw invalid(`节点 ${id} 不能依赖自身`);
       if (!dependencies.includes(dep)) dependencies.push(dep);
-      rawEdges.push({ from: dep, to: id });
     }
     const isAgent = raw.type === 'agent';
     const provider = isAgent ? raw.provider ?? 'auto' : undefined;
@@ -345,6 +408,12 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
       instructions,
       dependsOn: dependencies,
       artifacts,
+      workspaceAccess: (() => {
+        const access = raw.workspaceAccess ?? (raw.type === 'human_gate' ? 'read' : 'write');
+        if (!['read', 'write'].includes(access)) throw invalid(`节点 ${id} 的 workspaceAccess 必须是 read 或 write`);
+        if (raw.type === 'human_gate' && access !== 'read') throw invalid(`人工关口 ${id} 的 workspaceAccess 只能是 read`);
+        return access;
+      })(),
     };
     if (isAgent) normalized.provider = provider;
     if (raw.type === 'script') normalized.command = command;
@@ -376,6 +445,13 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
         if (typeof raw.requireComment !== 'boolean') throw invalid(`人工关口 ${id} 的 requireComment 必须是布尔值`);
         if (raw.requireComment) normalized.requireComment = true;
       }
+      if (raw.requireChecklist !== undefined) {
+        if (typeof raw.requireChecklist !== 'boolean') throw invalid(`人工关口 ${id} 的 requireChecklist 必须是布尔值`);
+        if (raw.requireChecklist) {
+          if (!normalized.checklist?.length) throw invalid(`人工关口 ${id} 启用 requireChecklist 时必须提供 checklist`);
+          normalized.requireChecklist = true;
+        }
+      }
     } else {
       // The field name itself is gate-only: even [] / "x" / null on an
       // agent or script node is a malformed declaration, not "no checklist".
@@ -385,28 +461,84 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
       if (raw.requireComment !== undefined && raw.requireComment !== false) {
         throw invalid('requireComment 只能定义在人工关口节点');
       }
+      if (raw.requireChecklist !== undefined) throw invalid('requireChecklist 只能定义在人工关口节点');
+      if (raw.feedbackTo !== undefined) {
+        if (raw.type !== 'agent') throw invalid('feedbackTo 只能定义在 agent 节点');
+        const feedbackTo = clean(raw.feedbackTo, `节点 ${id} 的 feedbackTo`, 64);
+        if (!feedbackTo) throw invalid(`节点 ${id} 的 feedbackTo 不能为空`);
+        normalized.feedbackTo = feedbackTo;
+      }
     }
     nodesById.set(id, normalized);
   }
-  for (const edge of Array.isArray(input.edges) ? input.edges : []) {
-    if (!edge || typeof edge !== 'object') throw invalid('边定义无效');
-    rawEdges.push({ from: String(edge.from ?? ''), to: String(edge.to ?? '') });
-  }
   const edges = [];
-  const edgeSeen = new Set();
-  for (const edge of rawEdges) {
-    if (!nodesById.has(edge.from)) throw invalid(`边引用了不存在的节点：${edge.from}`);
-    if (!nodesById.has(edge.to)) throw invalid(`边引用了不存在的节点：${edge.to}`);
-    if (edge.from === edge.to) throw invalid(`节点 ${edge.from} 不能依赖自身`);
-    const key = `${edge.from}->${edge.to}`;
-    if (edgeSeen.has(key)) continue;
-    edgeSeen.add(key);
-    edges.push(edge);
-    const target = nodesById.get(edge.to);
-    if (!target.dependsOn.includes(edge.from)) target.dependsOn.push(edge.from);
+  const explicitPairs = new Set();
+  const explicitSignatures = new Map();
+  const conditionalSources = new Set();
+  for (const rawEdge of Array.isArray(input.edges) ? input.edges : []) {
+    if (!rawEdge || typeof rawEdge !== 'object') throw invalid('边定义无效');
+    const from = String(rawEdge.from ?? '');
+    const to = String(rawEdge.to ?? '');
+    if (!nodesById.has(from)) throw invalid(`边引用了不存在的节点：${from}`);
+    if (!nodesById.has(to)) throw invalid(`边引用了不存在的节点：${to}`);
+    if (from === to) throw invalid(`节点 ${from} 不能依赖自身`);
+    const key = `${from}->${to}`;
+    if (nodesById.get(from).type === 'human_gate' && (rawEdge.when !== undefined || rawEdge.default !== undefined)) {
+      throw invalid(`人工关口 ${from} 的出边不能声明条件路由`);
+    }
+    let when;
+    let isDefault = false;
+    if (rawEdge.when !== undefined) {
+      if (!rawEdge.when || typeof rawEdge.when !== 'object' || Array.isArray(rawEdge.when)) throw invalid(`边 ${key} 的 when 必须是对象`);
+      const route = normalizeRouteLabels(rawEdge.when.route);
+      if (!route.length) throw invalid(`边 ${key} 的 when.route 必须包含至少一个非空标签`);
+      when = { route };
+      conditionalSources.add(from);
+    }
+    if (rawEdge.default !== undefined) {
+      if (typeof rawEdge.default !== 'boolean') throw invalid(`边 ${key} 的 default 必须是布尔值`);
+      isDefault = rawEdge.default;
+    }
+    if (isDefault && when) throw invalid(`边 ${key} 不能同时声明 when 与 default`);
+    const normalizedEdge = { from, to, ...(when ? { when } : {}), ...(isDefault ? { default: true } : {}) };
+    const signature = JSON.stringify([normalizedEdge.when ?? null, normalizedEdge.default === true]);
+    if (explicitSignatures.has(key)) {
+      if (explicitSignatures.get(key) !== signature) throw invalid(`边重复且条件冲突：${key}`);
+      continue;
+    }
+    explicitSignatures.set(key, signature);
+    explicitPairs.add(key);
+    edges.push(normalizedEdge);
+    const target = nodesById.get(to);
+    if (!target.dependsOn.includes(from)) target.dependsOn.push(from);
+  }
+  const defaultCounts = new Map();
+  for (const edge of edges) {
+    if (!edge.default) continue;
+    if (!conditionalSources.has(edge.from)) throw invalid(`节点 ${edge.from} 的 default 边需要该节点至少有一条 when 条件边`);
+    const count = (defaultCounts.get(edge.from) ?? 0) + 1;
+    if (count > 1) throw invalid(`节点 ${edge.from} 最多只能有一条 default 边`);
+    defaultCounts.set(edge.from, count);
+  }
+  // Lightweight templates (and old custom workflows) declare dependencies on
+  // nodes only. Add those as unconditional edges unless an explicit edge for
+  // the same pair already supplied a condition/default.
+  for (const node of nodesById.values()) {
+    for (const dep of [...node.dependsOn]) {
+      if (!nodesById.has(dep)) throw invalid(`依赖引用了不存在的节点：${dep}`);
+      if (!explicitPairs.has(`${dep}->${node.id}`)) edges.push({ from: dep, to: node.id });
+    }
   }
   detectCycle(nodesById, edges);
   for (const node of nodesById.values()) {
+    if (node.feedbackTo) {
+      if (!nodesById.has(node.feedbackTo)) throw invalid(`节点 ${node.id} 的 feedbackTo 不存在：${node.feedbackTo}`);
+      if (node.feedbackTo === node.id) throw invalid(`节点 ${node.id} 的 feedbackTo 不能指向自身`);
+      if (!ancestorsOf(node.id, nodesById).has(node.feedbackTo)) {
+        throw invalid(`节点 ${node.id} 的 feedbackTo 必须是它的上游节点：${node.feedbackTo}`);
+      }
+      if (nodesById.get(node.feedbackTo).type === 'human_gate') throw invalid(`节点 ${node.id} 的 feedbackTo 不能指向人工关口`);
+    }
     if (node.type !== 'human_gate') continue;
     if (node.rejectTo) {
       if (!nodesById.has(node.rejectTo)) throw invalid(`人工关口 ${node.id} 的 rejectTo 不存在：${node.rejectTo}`);
@@ -424,6 +556,11 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
     nodeTimeoutSec: clampInt(rawPolicy.nodeTimeoutSec, 10, 7200, settings.nodeTimeoutSec ?? 1800),
     maxAttempts: clampInt(rawPolicy.maxAttempts, 1, 5, settings.maxAttempts ?? 2),
     allowScripts: rawPolicy.allowScripts === true && settings.allowScriptNodes === true,
+    workspaceMode: normalizeWorkspaceMode(rawPolicy.workspaceMode, settings.workspaceMode),
+    idleTimeoutSec: clampInt(rawPolicy.idleTimeoutSec, 30, 3600, settings.idleTimeoutSec ?? 300),
+    autoReworkMax: clampInt(rawPolicy.autoReworkMax, 0, 3, settings.autoReworkMax ?? 1),
+    maxTokensPerRun: normalizeTokenBudget(rawPolicy.maxTokensPerRun, settings.maxTokensPerRun ?? 0),
+    joinRule: normalizeJoinRule(rawPolicy.joinRule),
   };
   if (!policy.allowScripts && [...nodesById.values()].some((node) => node.type === 'script')) {
     throw invalid('工作流包含脚本节点，但全局设置未允许脚本执行（allowScriptNodes=false）');
@@ -548,6 +685,15 @@ export function buildNodePrompt({ workflow, node, workspace, artifactDir, depend
   lines.push('- 不得输出、读取或索取任何密钥、令牌、凭据内容；不得把未运行的验证写成通过。');
   lines.push('- 本节点在无人值守环境运行：不要提问等待回复，信息不足时做出合理假设并记录。');
   if (workflow.template === 'custom') lines.push('- 这是用户自定义编排；只遵守以上目标、依赖与职责边界。');
+  if (node.type === 'agent') {
+    const routes = [];
+    for (const edge of workflow.edges ?? []) {
+      if (edge.from !== node.id || !edge.when) continue;
+      const values = Array.isArray(edge.when.route) ? edge.when.route : [edge.when.route];
+      for (const value of values) if (typeof value === 'string' && value && !routes.includes(value)) routes.push(value);
+    }
+    lines.push('', buildResultProtocolInstructions({ feedbackTo: node.feedbackTo ?? null, routes }));
+  }
   return lines.join('\n');
 }
 
@@ -610,6 +756,38 @@ function clampInt(value, min, max, fallback) {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
   return Math.max(min, Math.min(max, Math.round(number)));
+}
+
+function normalizeRouteLabels(value) {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  if (value !== undefined && value !== null && !Array.isArray(value) && typeof value !== 'string') {
+    throw invalid('路由标签必须是字符串或字符串数组');
+  }
+  const labels = [];
+  for (const item of list) {
+    if (typeof item !== 'string') throw invalid('路由标签只能包含字符串');
+    const label = item.trim();
+    if (!label || label.length > 40) throw invalid('路由标签必须为 1–40 个字符');
+    if (!labels.includes(label)) labels.push(label);
+    if (labels.length > 20) throw invalid('路由标签数组最多 20 项');
+  }
+  return labels;
+}
+
+function normalizeWorkspaceMode(value, fallback = 'auto') {
+  return value === 'shared' || value === 'auto' ? value : fallback === 'shared' ? 'shared' : 'auto';
+}
+
+function normalizeJoinRule(value) {
+  return ['all_success', 'none_failed_min_one_success'].includes(value) ? value : 'all_success';
+}
+
+function normalizeTokenBudget(value, fallback = 0) {
+  if (value === undefined || value === null || value === '') return Math.max(0, Number(fallback) || 0);
+  const number = Number(value);
+  if (!Number.isFinite(number)) return Math.max(0, Number(fallback) || 0);
+  if (number <= 0) return 0;
+  return Math.max(1000, Math.min(100000000, Math.round(number)));
 }
 
 function invalid(message) {

@@ -1293,7 +1293,9 @@ test('git status and diff artifacts redact secrets written by a real script node
       '',
     ].join('\n'), 'utf8');
 
-    const plan = await engine.createPlanFromWorkflow(oneScriptWorkflow(workspace, 'node ../mutate-repo.cjs'));
+    // With git worktree isolation each script runs in its own checkout, so the
+    // fixture helper must be referenced by its absolute path rather than ../.
+    const plan = await engine.createPlanFromWorkflow(oneScriptWorkflow(workspace, `node ${JSON.stringify(helper)}`));
     const started = await engine.startRun(plan.id);
     const done = await waitForRun(engine, started.id, (run) => (
       run.status === 'succeeded' || run.status === 'failed' ? run : null

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.0 — 2026-12-26
+
+- **Package/distribution naming**: npm/bundle package is now `dsh-loopautogo` (DSH ecosystem `dsh-` convention),
+  while product/display name, model tool, slot keys, RPC route and data directory stay `loopautogo`.
+- **P0 isolation and continuity**: Git worktree per run and per write node/script with a serialized merge
+  lock, own-change checkpoint attribution, fast-forward on successful approval, dirty/no-fast-forward branch
+  retention, explicit shared fallback, conflict checkpoints preserving private branches/worktrees, cleanup
+  only on delete. Automatic checkpoints and manual `createCheckpoint`.
+- **P0 live/resume**: streaming stdout/stderr into bounded `liveLog`, `node/live` activity and 3s heartbeat,
+  separate idle timeout (default 300s) + total timeout (1800s), CLI session-id capture and resume flags for
+  Claude/Codex/OpenCode/DSH; runner streams mock output too.
+- **P0 structured review**: `loopautogo-result` protocol (`pass|revise|fail|human`, findings/checks/route),
+  fail/human errors, bounded automatic rework back to `feedbackTo` with findings injected into prompts,
+  session resume and audit history; manual gate still user-only.
+- **P1 routing**: conditional edges (`when.route`) and default edge, skipped statuses, `joinRule`
+  `all_success` / `none_failed_min_one_success`, route labels in prompts.
+- **P1 templates**: reusable parameters schema/defaults/required, single-pass substitution, incrementing
+  template version, UI JSON parameter editor, RPC/tool variables.
+- **P1 gates and metrics**: mandatory checklist acknowledgements persisted as evidence, token usage /
+  estimate, per-run token budget pause and explicit resume override, run metrics, redacted copyable
+  diagnostics with trace id, worktree/checkpoint/verdict UI and header pending reminder.
+- **Tests**: 11 new continuity/worktree/RPC tests; total 92. Real DSH UI v0.3 settings/templates verified.
+  New real Codex run could not generate because third-party CC Switch upstream returned 503/no usable accounts;
+  existing 0.2.1 real Codex world-map and contract evidence remains applicable to adapter basics.
+
 ## 0.2.1 — 2026-12-24
 
 - **Real Codex CLI fixes**: `codex exec` now receives `--config approval_policy="never"` so non-interactive

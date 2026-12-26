@@ -3,7 +3,7 @@
  * Plain browser JavaScript: no JSX, no build step, no external dependencies.
  */
 window.__ModuleLoader__.load({
-  id: 'loopautogo',
+    id: 'dsh-loopautogo',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -118,7 +118,7 @@ window.__ModuleLoader__.load({
         },
         statuses: {
           pending: '待执行', running: '运行中', waiting_approval: '待审核', paused: '已暂停',
-          succeeded: '成功', failed: '失败', cancelled: '已取消',
+          succeeded: '成功', failed: '失败', cancelled: '已取消', skipped: '已跳过',
         },
         roles: {
           architect: '架构师', builder: '开发工程师', tester: '测试工程师', reviewer: '独立评审员',
@@ -131,9 +131,33 @@ window.__ModuleLoader__.load({
           codex: 'Codex CLI', opencode: 'OpenCode', dsh: 'DeepSeek Harness', script: '脚本',
         },
         sources: { conversation: '对话', brief: '需求摘要', manual: '手动', plan: '计划' },
+        workspace: {
+          title: '工作区隔离', worktree: 'Git worktree 隔离', shared: '共享目录',
+          integrationBranch: '集成分支', integrationPath: '工作区路径', baseCommit: '基线提交', reason: '隔离说明',
+          checkpoint: '检查点', checkpointNone: '尚无检查点', checkpointCount: '{n} 个检查点',
+          autoRework: '自动返工', autoReworkCount: '{n} 次', budget: '运行预算', budgetOk: '预算未超限',
+          budgetPaused: '预算已暂停', budgetExceeded: '预算已暂停：运行预算已用尽。继续将覆盖预算标记。',
+          budgetOverridden: '预算已超限 · 已覆盖标记', tokenUsage: '运行 Token 用量',
+          inputToken: '输入', outputToken: '输出', totalToken: '合计',
+        },
+        metrics: {
+          title: '运行指标', subtitle: '本机聚合的运行质量、Token 与返工情况。',
+          total: '运行总数', succeeded: '成功', failed: '失败', cancelled: '已取消', successRate: '成功率',
+          avgDuration: '平均耗时', totalTokens: 'Token 总量', tokenSplit: '输入 {input} · 输出 {output}',
+          autoReworks: '自动返工', manualReworks: '人工退回', budgetPauses: '预算暂停', totalRetries: '自动重试',
+          title_attr: '',
+        },
+        diagnostics: {
+          copy: '复制诊断信息', copying: '正在收集诊断信息…', toolTitle: '诊断工具',
+          toolDesc: '收集脱敏后的运行、设置与执行器探测快照，用于排查问题。',
+          runDesc: '复制当前运行的脱敏诊断快照。', copied: '诊断信息已复制到剪贴板。',
+          fallbackTitle: '诊断信息（手动复制）', fallbackHint: '剪贴板不可用，请全选文本框内容并手动复制。',
+          textAria: '脱敏诊断信息', close: '关闭诊断信息', failed: '收集诊断信息失败：{message}',
+        },
         desk: {
           queueTitle: '任务队列', queueCount: '{n} 个运行',
           queueHint: '每 1.5 秒自动刷新 · 点击切换运行', pending: '待审核',
+          pendingReviewAria: '有 loopautogo 运行等待人工审核，点击打开待审核运行',
           emptyEyebrow: '从一段需求开始',
           emptyTitle: '把对话变成可交付的编排',
           emptyDesc: 'loopautogo 把需求拆成带依赖的任务图，按并发上限调度多个 Agent，在关键关口停下来等你决定，并汇总每一步的产物。',
@@ -173,13 +197,22 @@ window.__ModuleLoader__.load({
           commentLabelRequired: '审核意见 / 审批依据（通过和退回均必填）',
           noCandidates: '没有可退回的非人工上游节点，请改为通过或取消运行。',
           upstreamLabel: '上游与产物提示', upstreamNone: '没有上游节点', upstreamCount: '{title} · {n} 个产物',
-      defaultRejectHint: '默认退回：{title}', defaultBadge: '默认', round: '第 {n} 次审核',
+          defaultRejectHint: '默认退回：{title}', defaultBadge: '默认', round: '第 {n} 次审核',
           pauseHint: '运行已暂停，审核后请点击“继续”。',
+          checklistRequired: '请逐项确认检查清单。',
+          checklistProgress: '已确认 {done} / {total} 项',
+          checklistRequiredTag: '须逐项确认',
+          automaticReworkHistory: '最近自动返工',
+          automaticReworkEntry: '{from} → {to} · {time}',
+          automaticReworkComment: '返工说明：{comment}',
+          gateLatestError: '最近错误：{message}',
         },
         dag: {
           title: '任务 DAG', subtitle: '按依赖分层 · 同层并行', stage: '阶段 {n}', parallel: '{n} 路并行',
           nodeAria: '查看节点：{title}（{status}）', depends: '依赖：{deps}', noNodes: '计划中没有节点。',
           attempt: '尝试 {n}', gateTag: '人工关口',
+          condition: '条件边：{value}', conditionsAria: '条件边：{value}', autoReworkTag: '自动返工 ×{n}',
+          skippedTag: '已跳过', skippedSkip: '跳过',
         },
         node: {
           eyebrow: '节点详情', emptyTitle: '选择一个节点',
@@ -192,6 +225,17 @@ window.__ModuleLoader__.load({
           prompt: '节点提示词', output: '输出', outputEmpty: '该节点尚无输出。', stderr: '标准错误 (stderr)',
           artifactsTitle: '当前产物', artifactsEmpty: '该节点尚无当前产物。',
           error: '节点错误', lastError: '上次尝试错误', retryNote: '节点会按策略自动重试。',
+          workspaceAccess: '工作区访问', workspacePath: '工作区路径', sessionId: '会话 ID',
+          checkpoint: '工作检查点', checkpointCommit: '提交', checkpointBranch: '分支', changedFiles: '变更文件',
+          additions: '新增行', deletions: '删除行', diffStat: '+{insertions} -{deletions}',
+          tokenUsage: 'Token 用量', tokenInput: '输入', tokenOutput: '输出', tokenTotal: '合计',
+          resultTitle: '结构化执行结果', verdict: '结论', summary: '摘要', route: '路由',
+          findings: '发现项', severity: '严重级别', checks: '检查项', checkPassed: '通过', checkFailed: '未通过',
+          checkUnknown: '未知', noFindings: '无发现项。', noChecks: '无检查项。',
+          liveLog: '实时活动', liveLogTail: '日志尾部', liveLogEmpty: '暂无实时日志。',
+          liveLogAria: '节点实时活动日志尾部', lastActivity: '最后活动', heartbeat: '最近心跳',
+          heartbeatOnly: '最近心跳：{time}', noActivity: '尚未收到活动或心跳。',
+          autoReworkCount: '自动返工 {n} 次', rawResult: '原始结果',
         },
         artifacts: {
           title: '产物', subtitle: '仅显示当前有效版本 · 最终报告置顶',
@@ -214,6 +258,9 @@ window.__ModuleLoader__.load({
             'node/succeeded': '节点完成', 'node/failed': '节点失败', 'gate/waiting': '等待审核',
             'gate/approved': '审核通过', 'gate/rejected': '退回返工', 'artifact/collected': '收集产物',
             'report/generated': '生成报告', log: '日志',
+            'node/activity': '节点活动', 'node/heartbeat': '节点心跳', 'node/skipped': '节点跳过',
+            'review/auto-rework': '自动返工', 'budget/paused': '预算暂停', 'workspace/prepared': '准备工作区',
+            'node/checkpoint': '保存检查点', 'node/merged': '合并节点改动', 'node/merge_failed': '合并失败',
           },
         },
         runs: {
@@ -260,6 +307,16 @@ window.__ModuleLoader__.load({
           disabledDefault: '默认执行器当前已禁用，请先启用它，或改为“自动选择”。',
           detectFailed: '探测失败：{message}', saveFailed: '保存失败：{message}',
           providerUnknown: '未探测',
+          workspaceMode: '工作区隔离模式',
+          workspaceModeHint: '自动：有 Git 仓库时创建隔离 worktree，否则使用共享目录；也可强制 worktree 或共享目录。',
+          workspaceModeAuto: '自动（Git 仓库优先 worktree）',
+          workspaceModeWorktree: '始终使用 Git worktree',
+          workspaceModeShared: '共享目录（不隔离）',
+          idleTimeoutSec: '空闲超时（秒）', idleTimeoutSecHint: '30–3600 秒；节点超过该时间无活动会被判为空闲超时。',
+          autoReworkMax: '自动返工上限', autoReworkMaxHint: '0–3 次；0 表示关闭自动返工。',
+          maxTokensPerRun: '单次运行 Token 上限', maxTokensPerRunHint: '0 表示不限制；否则必须 ≥ 1000，按输入与输出 Token 合计。',
+          invalidWorkspaceMode: '请选择有效的工作区隔离模式（auto / worktree / shared）。',
+          invalidTokenLimit: '单次运行 Token 上限必须是 0，或不小于 1000 的整数。',
         },
         create: {
           title: '从对话生成编排',
@@ -329,7 +386,7 @@ window.__ModuleLoader__.load({
         },
         statuses: {
           pending: 'Pending', running: 'Running', waiting_approval: 'Awaiting review', paused: 'Paused',
-          succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled',
+          succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled', skipped: 'Skipped',
         },
         roles: {
           architect: 'Architect', builder: 'Builder', tester: 'Tester', reviewer: 'Independent reviewer',
@@ -342,8 +399,32 @@ window.__ModuleLoader__.load({
           codex: 'Codex CLI', opencode: 'OpenCode', dsh: 'DeepSeek Harness', script: 'Script',
         },
         sources: { conversation: 'Conversation', brief: 'Brief', manual: 'Manual', plan: 'Plan' },
+        workspace: {
+          title: 'Workspace isolation', worktree: 'Git worktree isolation', shared: 'Shared directory',
+          integrationBranch: 'Integration branch', integrationPath: 'Workspace path', baseCommit: 'Base commit', reason: 'Isolation note',
+          checkpoint: 'Checkpoint', checkpointNone: 'No checkpoint yet', checkpointCount: '{n} checkpoints',
+          autoRework: 'Auto rework', autoReworkCount: '{n} times', budget: 'Run budget', budgetOk: 'Within budget',
+          budgetPaused: 'Budget paused', budgetExceeded: 'Budget paused: the run budget is exhausted. Continuing will override the budget marker.',
+          budgetOverridden: 'Budget exceeded · marker overridden', tokenUsage: 'Run token usage',
+          inputToken: 'input', outputToken: 'output', totalToken: 'total',
+        },
+        metrics: {
+          title: 'Run metrics', subtitle: 'Aggregated completion quality, token use and rework on this machine.',
+          total: 'Total runs', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled', successRate: 'Success rate',
+          avgDuration: 'Average duration', totalTokens: 'Total tokens', tokenSplit: 'input {input} · output {output}',
+          autoReworks: 'Auto reworks', manualReworks: 'Manual reworks', budgetPauses: 'Budget pauses', totalRetries: 'Auto retries',
+          title_attr: '',
+        },
+        diagnostics: {
+          copy: 'Copy diagnostics', copying: 'Collecting diagnostics…', toolTitle: 'Diagnostics tool',
+          toolDesc: 'Collect a redacted snapshot of runs, settings and executor probes to troubleshoot issues.',
+          runDesc: 'Copy a redacted diagnostics snapshot for this run.', copied: 'Diagnostics copied to the clipboard.',
+          fallbackTitle: 'Diagnostics (copy manually)', fallbackHint: 'The clipboard is unavailable. Select the text below and copy it manually.',
+          textAria: 'Redacted diagnostics', close: 'Close diagnostics', failed: 'Failed to collect diagnostics: {message}',
+        },
         desk: {
           queueTitle: 'Run queue', queueCount: '{n} runs', queueHint: 'Auto-refreshes every 1.5 s · click to switch runs',
+          pendingReviewAria: 'loopautogo runs await human review. Open the pending run.',
           pending: 'Needs review', emptyEyebrow: 'Start with a conversation',
           emptyTitle: 'Turn a conversation into a deliverable run',
           emptyDesc: 'loopautogo turns a request into a dependency graph, schedules agents under a concurrency limit, pauses at human gates, and gathers every artifact.',
@@ -379,11 +460,20 @@ window.__ModuleLoader__.load({
           upstreamLabel: 'Upstream and artifact hints', upstreamNone: 'No upstream nodes',
       upstreamCount: '{title} · {n} artifacts', defaultRejectHint: 'Default target: {title}', defaultBadge: 'default', round: 'Review attempt {n}',
           pauseHint: 'The run is paused. Click Resume after reviewing.',
+          checklistRequired: 'Please confirm every checklist item.',
+          checklistProgress: '{done} of {total} confirmed',
+          checklistRequiredTag: 'Confirm each item',
+          automaticReworkHistory: 'Recent automatic rework',
+          automaticReworkEntry: '{from} → {to} · {time}',
+          automaticReworkComment: 'Rework note: {comment}',
+          gateLatestError: 'Latest error: {message}',
         },
         dag: {
           title: 'Task DAG', subtitle: 'Layered by dependency · parallel within a layer', stage: 'Stage {n}',
           parallel: '{n} parallel', nodeAria: 'Inspect node: {title} ({status})', depends: 'Depends on: {deps}',
           noNodes: 'The plan has no nodes.', attempt: 'attempt {n}', gateTag: 'Human gate',
+          condition: 'Conditional edge: {value}', conditionsAria: 'Conditional edges: {value}', autoReworkTag: 'Auto rework ×{n}',
+          skippedTag: 'Skipped', skippedSkip: 'skip',
         },
         node: {
           eyebrow: 'Node detail', emptyTitle: 'Select a node',
@@ -396,6 +486,17 @@ window.__ModuleLoader__.load({
           prompt: 'Node prompt', output: 'Output', outputEmpty: 'This node has no output yet.', stderr: 'Standard error (stderr)',
           artifactsTitle: 'Current artifacts', artifactsEmpty: 'This node has no current artifacts.',
           error: 'Node error', lastError: 'Last attempt error', retryNote: 'The node will be retried according to policy.',
+          workspaceAccess: 'Workspace access', workspacePath: 'Workspace path', sessionId: 'Session ID',
+          checkpoint: 'Work checkpoint', checkpointCommit: 'Commit', checkpointBranch: 'Branch', changedFiles: 'Changed files',
+          additions: 'Insertions', deletions: 'Deletions', diffStat: '+{insertions} -{deletions}',
+          tokenUsage: 'Token usage', tokenInput: 'input', tokenOutput: 'output', tokenTotal: 'total',
+          resultTitle: 'Structured execution result', verdict: 'Verdict', summary: 'Summary', route: 'Route',
+          findings: 'Findings', severity: 'Severity', checks: 'Checks', checkPassed: 'Passed', checkFailed: 'Failed',
+          checkUnknown: 'Unknown', noFindings: 'No findings.', noChecks: 'No checks.',
+          liveLog: 'Live activity', liveLogTail: 'log tail', liveLogEmpty: 'No live log yet.',
+          liveLogAria: 'Node live activity log tail', lastActivity: 'Last activity', heartbeat: 'Latest heartbeat',
+          heartbeatOnly: 'Latest heartbeat: {time}', noActivity: 'No activity or heartbeat yet.',
+          autoReworkCount: 'Auto rework ×{n}', rawResult: 'Raw result',
         },
         artifacts: {
           title: 'Artifacts', subtitle: 'Current versions only · final report first',
@@ -418,6 +519,9 @@ window.__ModuleLoader__.load({
             'node/succeeded': 'Node finished', 'node/failed': 'Node failed', 'gate/waiting': 'Awaiting review',
             'gate/approved': 'Approved', 'gate/rejected': 'Sent back for rework', 'artifact/collected': 'Artifact collected',
             'report/generated': 'Report generated', log: 'Log',
+            'node/activity': 'Node activity', 'node/heartbeat': 'Node heartbeat', 'node/skipped': 'Node skipped',
+            'review/auto-rework': 'Automatic rework', 'budget/paused': 'Budget paused', 'workspace/prepared': 'Workspace prepared',
+            'node/checkpoint': 'Checkpoint saved', 'node/merged': 'Node changes merged', 'node/merge_failed': 'Merge failed',
           },
         },
         runs: {
@@ -462,6 +566,16 @@ window.__ModuleLoader__.load({
           invalidWorkspace: 'Default workspace must be an absolute path, or empty.',
           disabledDefault: 'The default executor is disabled. Enable it first, or choose Auto.',
           detectFailed: 'Probe failed: {message}', saveFailed: 'Save failed: {message}', providerUnknown: 'Not probed',
+          workspaceMode: 'Workspace isolation mode',
+          workspaceModeHint: 'Auto uses an isolated worktree for Git repositories and the shared directory otherwise; you can also force either mode.',
+          workspaceModeAuto: 'Auto (prefer worktree for Git repositories)',
+          workspaceModeWorktree: 'Always use a Git worktree',
+          workspaceModeShared: 'Shared directory (no isolation)',
+          idleTimeoutSec: 'Idle timeout (seconds)', idleTimeoutSecHint: '30–3600 seconds; a node with no activity for this long is treated as idle-timed-out.',
+          autoReworkMax: 'Automatic rework limit', autoReworkMaxHint: '0–3 times; 0 disables automatic rework.',
+          maxTokensPerRun: 'Token limit per run', maxTokensPerRunHint: '0 means unlimited; otherwise it must be ≥ 1000, counting input and output tokens together.',
+          invalidWorkspaceMode: 'Choose a valid workspace isolation mode (auto / worktree / shared).',
+          invalidTokenLimit: 'The per-run token limit must be 0 or an integer of at least 1000.',
         },
         create: {
           title: 'Plan from conversation',
@@ -560,7 +674,7 @@ window.__ModuleLoader__.load({
       opencode: ['safe', 'auto'],
       dsh: ['workspace-write', 'danger-full-access'],
     };
-    const TERMINAL_STATUSES = { succeeded: true, failed: true, cancelled: true };
+    const TERMINAL_STATUSES = { succeeded: true, failed: true, cancelled: true, skipped: true };
     const EVENT_META = {
       'run/created': ['file', 'idle'], 'run/started': ['play', 'brand'], 'run/paused': ['pause', 'warn'],
       'run/resumed': ['play', 'brand'], 'run/cancelled': ['square', 'idle'], 'run/recovered': ['refresh', 'warn'],
@@ -569,6 +683,10 @@ window.__ModuleLoader__.load({
       'node/failed': ['alert', 'error'], 'gate/waiting': ['lock', 'warn'], 'gate/approved': ['shield', 'success'],
       'gate/rejected': ['refresh', 'warn'], 'artifact/collected': ['file', 'brand'],
       'report/generated': ['file', 'success'], log: ['terminal', 'idle'],
+      'node/activity': ['message', 'idle'], 'node/heartbeat': ['clock', 'idle'], 'node/skipped': ['chevronRight', 'idle'],
+      'review/auto-rework': ['refresh', 'warn'], 'budget/paused': ['pause', 'warn'],
+      'workspace/prepared': ['folder', 'brand'], 'node/checkpoint': ['check', 'brand'],
+      'node/merged': ['check', 'success'], 'node/merge_failed': ['alert', 'error'],
     };
 
     function statusTone(status) {
@@ -616,6 +734,59 @@ window.__ModuleLoader__.load({
       if (n < 60000) return (n / 1000).toFixed(n < 10000 ? 2 : 1) + ' s';
       if (n < 3600000) return Math.floor(n / 60000) + 'm ' + Math.round((n % 60000) / 1000) + 's';
       return Math.floor(n / 3600000) + 'h ' + Math.floor((n % 3600000) / 60000) + 'm';
+    }
+    function finiteNumber(value) {
+      if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+      const n = Number(value);
+      return Number.isFinite(n) ? n : null;
+    }
+    function formatCount(value) {
+      const n = finiteNumber(value);
+      if (n === null) return '—';
+      const rounded = Math.round(n);
+      try { return rounded.toLocaleString(localeOf(detectLang())); } catch (_) { return String(rounded); }
+    }
+    function formatPercent(value) {
+      const n = finiteNumber(value);
+      if (n === null) return '—';
+      const percent = n > 0 && n <= 1 ? n * 100 : n;
+      const bounded = Math.max(0, Math.min(100, percent));
+      return bounded.toFixed(1).replace(/\.0$/, '') + '%';
+    }
+    function verdictTone(value) {
+      const v = String(value == null ? '' : value).toLowerCase();
+      if (/(^|_)(pass|passed|success|succeeded|ok|approve|approved|green)(_|$)|^pass$/.test(v)) return 'success';
+      if (/(fail|error|block|reject|critical|deny|red)/.test(v)) return 'error';
+      if (/(warn|review|change|rework|pending|hold|needs)/.test(v)) return 'warn';
+      if (/(info|note|skip)/.test(v)) return 'idle';
+      return 'brand';
+    }
+    function severityTone(value) {
+      const v = String(value == null ? '' : value).toLowerCase();
+      if (/(critical|blocker|fatal|error|high|fail)/.test(v)) return 'error';
+      if (/(warn|medium|moderate|major)/.test(v)) return 'warn';
+      if (/(low|info|note|minor|ok|pass)/.test(v)) return 'brand';
+      return 'idle';
+    }
+    function readableValue(value) {
+      if (value === null || value === undefined) return '';
+      if (typeof value === 'string') return value;
+      if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+      try { return JSON.stringify(value); } catch (_) { return String(value); }
+    }
+    function tokenParts(usage) {
+      if (usage === null || usage === undefined) return null;
+      if (typeof usage === 'number' || typeof usage === 'string') {
+        const total = finiteNumber(usage);
+        return total === null ? null : { input: null, output: null, total: total };
+      }
+      if (typeof usage !== 'object' || Array.isArray(usage)) return null;
+      const input = finiteNumber(usage.input !== undefined ? usage.input : (usage.inputTokens !== undefined ? usage.inputTokens : usage.promptTokens));
+      const output = finiteNumber(usage.output !== undefined ? usage.output : (usage.outputTokens !== undefined ? usage.outputTokens : usage.completionTokens));
+      let total = finiteNumber(usage.total !== undefined ? usage.total : usage.totalTokens);
+      if (total === null && (input !== null || output !== null)) total = (input || 0) + (output || 0);
+      if (input === null && output === null && total === null) return null;
+      return { input: input, output: output, total: total };
     }
     function localDate(value, lang, withSeconds) {
       const date = new Date(value);
@@ -831,6 +1002,10 @@ window.__ModuleLoader__.load({
       info: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 11v6' }], ['path', { d: 'M12 7.2v.1' }]],
       message: [['path', { d: 'M4 5h16v11H9l-5 4z' }], ['path', { d: 'M8 9h8' }], ['path', { d: 'M8 12h5' }]],
       list: [['path', { d: 'M8 6h12' }], ['path', { d: 'M8 12h12' }], ['path', { d: 'M8 18h12' }], ['path', { d: 'M4 6h.1' }], ['path', { d: 'M4 12h.1' }], ['path', { d: 'M4 18h.1' }]],
+      copy: [
+        ['rect', { x: 8, y: 8, width: 12, height: 12, rx: 2 }],
+        ['path', { d: 'M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2' }],
+      ],
     };
 
     function Icon(props) {
@@ -980,8 +1155,107 @@ window.__ModuleLoader__.load({
         h('p', { className: 'lf-empty-hint' }, h(Icon, { name: 'lock', size: 13 }), h('span', null, t.desk.emptyHint)));
     }
 
+    function DiagnosticsControl(props) {
+      const t = copy();
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const [fallback, setFallback] = useState(null);
+      const fallbackRef = useRef(null);
+      useEffect(function () {
+        if (fallback !== null && fallbackRef.current) {
+          fallbackRef.current.focus();
+          try { fallbackRef.current.select(); } catch (_) { /* selection is best effort */ }
+        }
+      }, [fallback]);
+      async function collect() {
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        setFallback(null);
+        try {
+          const result = await props.onDiagnostics(props.runId || undefined);
+          if (result && result.copied === false) setFallback(typeof result.text === 'string' ? result.text : '');
+          else if (typeof result === 'string') setFallback(result);
+        } catch (err) {
+          setError(fmt(t.diagnostics.failed, { message: err && err.message ? err.message : String(err) }));
+        } finally {
+          setBusy(false);
+        }
+      }
+      function closeFallback() {
+        setFallback(null);
+      }
+      const settings = props.placement === 'settings';
+      const control = h('div', { className: (settings ? 'lf-card lf-settings-section ' : '') + 'lf-diagnostics-control' },
+        props.label || props.desc ? h('div', { className: 'lf-diagnostics-copy' },
+          props.label ? h('h3', null, props.label) : null,
+          props.desc ? h('p', { className: 'lf-hint' }, props.desc) : null) : null,
+        h(Button, {
+          variant: props.variant || 'secondary', size: props.size || 'md', icon: 'copy', busy: busy, disabled: busy,
+          className: 'lf-diagnostics-btn', onClick: collect,
+        }, busy ? t.diagnostics.copying : (props.buttonLabel || t.diagnostics.copy)),
+        error ? h('div', { className: 'lf-banner lf-banner-error lf-diagnostics-error', role: 'alert' },
+          h(Icon, { name: 'alert', size: 15 }), h('span', { className: 'lf-grow' }, error),
+          h(Button, { size: 'sm', variant: 'ghost', onClick: collect, disabled: busy }, t.common.retry)) : null);
+      return h(React.Fragment, null, control,
+        fallback !== null ? h(Modal, {
+          open: true, titleId: 'lf-diagnostics-title', onClose: closeFallback, initialFocusSelector: 'textarea',
+        },
+          h('div', { className: 'lf-modal-head' },
+            h('div', { className: 'lf-modal-heading' },
+              h('h2', { id: 'lf-diagnostics-title' }, t.diagnostics.fallbackTitle),
+              h('p', { className: 'lf-modal-sub' }, t.diagnostics.fallbackHint)),
+            h('button', { type: 'button', className: 'lf-btn lf-btn-ghost lf-btn-sm lf-icon-only', onClick: closeFallback, 'aria-label': t.diagnostics.close },
+              h(Icon, { name: 'x', size: 14 }))),
+          h('div', { className: 'lf-modal-body' },
+            h('textarea', {
+              ref: fallbackRef, className: 'lf-textarea lf-mono lf-diagnostics-text', readOnly: true, value: fallback,
+              rows: 16, spellCheck: false, 'aria-label': t.diagnostics.textAria, onFocus: (event) => event.target.select(),
+            })),
+          h('div', { className: 'lf-modal-foot' },
+            h(Button, { icon: 'check', onClick: closeFallback }, t.diagnostics.close))) : null);
+    }
+
+    function MetricsSummary(props) {
+      const t = copy();
+      const m = props.metrics && typeof props.metrics === 'object' && !Array.isArray(props.metrics) ? props.metrics : null;
+      function metric(key, formatter) {
+        const value = m ? finiteNumber(m[key]) : null;
+        return value === null ? '—' : formatter(value);
+      }
+      const counts = [t.metrics.succeeded, t.metrics.failed, t.metrics.cancelled].map(function (label, index) {
+        const key = ['succeeded', 'failed', 'cancelled'][index];
+        return label + ' ' + (m && finiteNumber(m[key]) !== null ? formatCount(m[key]) : '—');
+      }).join(' · ');
+      const tokenHint = m && (finiteNumber(m.inputTokens) !== null || finiteNumber(m.outputTokens) !== null)
+        ? fmt(t.metrics.tokenSplit, { input: formatCount(m.inputTokens), output: formatCount(m.outputTokens) }) : '';
+      const retryHint = m && finiteNumber(m.totalRetries) !== null ? t.metrics.totalRetries + ' ' + formatCount(m.totalRetries) : '';
+      const cards = [
+        { key: 'total', label: t.metrics.total, value: metric('total', formatCount), hint: counts },
+        { key: 'successRate', label: t.metrics.successRate, value: metric('successRate', formatPercent), hint: '' },
+        { key: 'avgDurationMs', label: t.metrics.avgDuration, value: metric('avgDurationMs', formatDuration), hint: '' },
+        { key: 'totalTokens', label: t.metrics.totalTokens, value: metric('totalTokens', formatCount), hint: tokenHint },
+        { key: 'autoReworks', label: t.metrics.autoReworks, value: metric('autoReworks', formatCount), hint: retryHint },
+        { key: 'manualReworks', label: t.metrics.manualReworks, value: metric('manualReworks', formatCount), hint: '' },
+        { key: 'budgetPauses', label: t.metrics.budgetPauses, value: metric('budgetPauses', formatCount), hint: '' },
+      ];
+      return h('section', { className: 'lf-card lf-metrics', 'aria-labelledby': 'lf-metrics-title' },
+        h('div', { className: 'lf-section-head' },
+          h('div', null,
+            h('h2', { id: 'lf-metrics-title' }, t.metrics.title),
+            h('div', { className: 'lf-section-sub' }, t.metrics.subtitle))),
+        h('div', { className: 'lf-metrics-grid', role: 'list', 'aria-label': t.metrics.title },
+          cards.map(function (card) {
+            return h('div', { className: 'lf-metric-card', role: 'listitem', key: card.key, 'data-metric': card.key },
+              h('span', { className: 'lf-metric-label' }, card.label),
+              h('strong', { className: 'lf-metric-value lf-mono' }, card.value),
+              card.hint ? h('span', { className: 'lf-metric-hint' }, card.hint) : null);
+          })));
+    }
+
     function ApprovalCard(props) {
       const t = copy();
+      const lang = detectLang();
       const run = props.run;
       const def = props.gateDef;
       const node = (run.nodes && run.nodes[def.id]) || {};
@@ -997,9 +1271,21 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState('');
       const [error, setError] = useState('');
       const [fieldError, setFieldError] = useState('');
+      const [checklistError, setChecklistError] = useState('');
+      const [checkedIndexes, setCheckedIndexes] = useState(function () { return new Set(); });
       const textareaRef = useRef(null);
 
       const byId = useMemo(() => new Map(run.workflow.nodes.map((item) => [item.id, item])), [run.workflow]);
+      const checklist = Array.isArray(def.checklist) ? def.checklist : [];
+      const requireChecklist = def.requireChecklist === true && checklist.length > 0;
+      const checkedItems = checklist.filter((_, index) => checkedIndexes.has(index));
+      const autoHistory = (Array.isArray(run.autoReworkHistory) ? run.autoReworkHistory : [])
+        .filter((item) => item && typeof item === 'object').slice(-3).reverse();
+      const gateError = (node.gate && (node.gate.error || node.gate.lastError)) || node.error || null;
+      function titleOfNode(id) {
+        const found = byId.get(id);
+        return found ? (found.title || found.id) : (id || '—');
+      }
       const upstream = useMemo(() => (def.dependsOn || []).map((id) => byId.get(id)).filter(Boolean), [def, byId]);
       const upstreamArtifacts = useMemo(() => {
         const ids = new Set(def.dependsOn || []);
@@ -1016,9 +1302,17 @@ window.__ModuleLoader__.load({
           if (textareaRef.current) textareaRef.current.focus();
           return;
         }
+        if (requireChecklist && checkedItems.length !== checklist.length) {
+          setChecklistError(t.approval.checklistRequired);
+          const missingIndex = checklist.findIndex((_, index) => !checkedIndexes.has(index));
+          const missingInput = missingIndex >= 0 && typeof document !== 'undefined'
+            ? document.getElementById('lf-gate-check-' + def.id + '-' + missingIndex) : null;
+          if (missingInput && typeof missingInput.focus === 'function') missingInput.focus();
+          return;
+        }
         setBusy('approve');
         try {
-          await props.onApprove(run.id, def.id, comment.trim());
+          await props.onApprove(run.id, def.id, comment.trim(), { checkedItems: requireChecklist ? checkedItems : [] });
         } catch (err) {
           setError(err && err.message ? err.message : String(err));
         } finally {
@@ -1061,13 +1355,48 @@ window.__ModuleLoader__.load({
           h('span', { className: 'lf-pill lf-pill-warn' }, h('span', { className: 'lf-dot lf-dot-running', 'aria-hidden': 'true' }), statusLabel('waiting_approval', t))),
         h('div', { className: 'lf-approval-note', role: 'note' }, h(Icon, { name: 'shield', size: 16 }), h('span', null, t.approval.note)),
         def.instructions ? h('p', { className: 'lf-approval-instructions' }, def.instructions) : null,
-        Array.isArray(def.checklist) && def.checklist.length
+        checklist.length
           ? h('div', { className: 'lf-upstream lf-gate-checklist' },
-            h('div', { className: 'lf-upstream-label' }, t.approval.checklistTitle),
-            h('ul', { className: 'lf-gate-checklist-list' }, def.checklist.map((item, index) => h('li', { key: index }, item))),
+            h('div', { className: 'lf-upstream-label lf-gate-checklist-head' },
+              h('span', null, t.approval.checklistTitle),
+              requireChecklist ? h('span', { className: 'lf-tag lf-tag-warn' }, t.approval.checklistRequiredTag) : null,
+              requireChecklist ? h('span', { className: 'lf-gate-checklist-progress' }, fmt(t.approval.checklistProgress, { done: checkedItems.length, total: checklist.length })) : null),
+            requireChecklist
+              ? h('div', {
+                className: 'lf-gate-checklist-list lf-gate-checklist-controls', role: 'group', 'aria-label': t.approval.checklistTitle,
+                'aria-describedby': checklistError ? 'lf-gate-checklist-error-' + def.id : undefined,
+              }, checklist.map((item, index) => {
+                const inputId = 'lf-gate-check-' + def.id + '-' + index;
+                return h('label', { className: 'lf-check lf-gate-check-item', key: index, htmlFor: inputId },
+                  h('input', {
+                    id: inputId, type: 'checkbox', checked: checkedIndexes.has(index), disabled: Boolean(busy),
+                    onChange: (event) => {
+                      const checked = Boolean(event.target.checked);
+                      setCheckedIndexes((previous) => {
+                        const next = new Set(previous);
+                        if (checked) next.add(index); else next.delete(index);
+                        return next;
+                      });
+                      if (checklistError) setChecklistError('');
+                    },
+                  }),
+                  h('span', { className: 'lf-gate-check-text' }, item));
+              }))
+              : h('ul', { className: 'lf-gate-checklist-list' }, checklist.map((item, index) => h('li', { key: index }, item))),
+            checklistError ? h('p', { className: 'lf-field-error', id: 'lf-gate-checklist-error-' + def.id, role: 'alert' }, checklistError) : null,
             h('p', { className: 'lf-hint' }, t.approval.checklistHint))
           : null,
         run.status === 'paused' ? h('div', { className: 'lf-banner lf-banner-warn', role: 'status' }, h(Icon, { name: 'pause', size: 15 }), h('span', { className: 'lf-grow' }, t.approval.pauseHint)) : null,
+        gateError ? h('div', { className: 'lf-banner lf-banner-error lf-gate-latest-error', role: 'alert' },
+          h(Icon, { name: 'alert', size: 15 }), h('span', { className: 'lf-grow' }, fmt(t.approval.gateLatestError, { message: readableValue(gateError) }))) : null,
+        autoHistory.length ? h('div', { className: 'lf-gate-rework-history', role: 'note', 'aria-label': t.approval.automaticReworkHistory },
+          h('div', { className: 'lf-upstream-label' }, t.approval.automaticReworkHistory),
+          autoHistory.map((item, index) => h('div', { className: 'lf-gate-rework-item', key: index },
+            h('div', { className: 'lf-feedback-meta' }, fmt(t.approval.automaticReworkEntry, {
+              from: item.fromTitle || titleOfNode(item.from), to: item.targetNodeId ? titleOfNode(item.targetNodeId) : '—',
+              time: localDate(item.at, lang, true),
+            })),
+            item.comment ? h('p', null, fmt(t.approval.automaticReworkComment, { comment: String(item.comment) })) : null))) : null,
         h('div', { className: 'lf-upstream' },
           h('div', { className: 'lf-upstream-label' }, t.approval.upstreamLabel),
           upstream.length
@@ -1129,6 +1458,36 @@ window.__ModuleLoader__.load({
         }
         return null;
       }
+      function conditionValue(value) {
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          return Object.keys(value).map((key) => key + '=' + readableValue(value[key])).join(', ');
+        }
+        return readableValue(value);
+      }
+      function edgeConditionText(edge) {
+        if (!edge || typeof edge !== 'object') return '';
+        const hasWhen = edge.when !== undefined && edge.when !== null && edge.when !== '';
+        const hasDefault = edge.default !== undefined && edge.default !== null && edge.default !== false && edge.default !== '';
+        if (!hasWhen && !hasDefault) return '';
+        const parts = [];
+        if (hasWhen) {
+          const whenText = conditionValue(edge.when);
+          if (whenText) parts.push(/^when\b/i.test(whenText) ? whenText : 'when ' + whenText);
+        }
+        if (hasDefault) {
+          if (typeof edge.default === 'string' && !['true', 'default'].includes(edge.default) && edge.default.trim()) {
+            parts.push(/^default\b/i.test(edge.default.trim()) ? edge.default.trim() : 'default ' + edge.default.trim());
+          } else if (typeof edge.default === 'string') {
+            parts.push('default');
+          } else {
+            parts.push('default');
+          }
+        }
+        return parts.join(', ');
+      }
+      const edges = Array.isArray(run.edges) ? run.edges
+        : (Array.isArray(run.workflow && run.workflow.edges) ? run.workflow.edges : []);
+      const autoHistory = Array.isArray(run.autoReworkHistory) ? run.autoReworkHistory : [];
       return h('section', { className: 'lf-card lf-card-pad lf-dag-block', 'aria-labelledby': 'lf-dag-title' },
         h('div', { className: 'lf-section-head' },
           h('div', null,
@@ -1159,11 +1518,25 @@ window.__ModuleLoader__.load({
                       const dep = nodes.find((candidate) => candidate.id === id);
                       return dep ? (dep.title || dep.id) : id;
                     });
+                    const conditions = [];
+                    edges.forEach((edge) => {
+                      if (!edge || (edge.to !== def.id && edge.target !== def.id)) return;
+                      const text = edgeConditionText(edge);
+                      if (text && !conditions.includes(text)) conditions.push(text);
+                    });
+                    const autoReworkCount = autoHistory.filter((item) => item && item.targetNodeId === def.id).length;
+                    const skipped = status === 'skipped';
+                    const result = node.result && typeof node.result === 'object' && !Array.isArray(node.result) ? node.result : null;
+                    const verdict = result && result.verdict !== undefined && result.verdict !== null && result.verdict !== ''
+                      ? readableValue(result.verdict) : '';
+                    const conditionTitle = conditions.length ? fmt(t.dag.conditionsAria, { value: conditions.join(' · ') }) : '';
+                    const cardTitle = [depends.length ? fmt(t.dag.depends, { deps: depends.join(', ') }) : '', conditionTitle].filter(Boolean).join(' · ');
                     return h('button', {
-                      key: def.id, type: 'button', className: 'lf-node-card' + (selected ? ' is-selected' : '') + (isGate ? ' is-gate' : ''),
+                      key: def.id, type: 'button', className: 'lf-node-card' + (selected ? ' is-selected' : '') + (isGate ? ' is-gate' : '')
+                        + (skipped ? ' is-skipped' : '') + (autoReworkCount > 0 ? ' is-auto-reworked' : ''),
                       onClick: () => props.onSelectNode(def.id), 'aria-pressed': selected,
                       'aria-label': fmt(t.dag.nodeAria, { title: def.title || def.id, status: statusLabel(status, t) }),
-                      title: depends.length ? fmt(t.dag.depends, { deps: depends.join(', ') }) : undefined,
+                      title: cardTitle || undefined,
                     },
                       h('div', { className: 'lf-node-top' },
                         h('span', { className: 'lf-node-index' }, String(item.index + 1).padStart(2, '0')),
@@ -1173,11 +1546,18 @@ window.__ModuleLoader__.load({
                         h('span', null, roleLabel(def.role, t)),
                         def.type && def.type !== 'agent' ? h('span', { className: 'lf-node-type-tag' }, t.nodeTypes[def.type] || def.type) : null),
                       h(StatusPill, { status: status, small: true }),
+                      verdict ? h('span', { className: 'lf-pill lf-pill-sm lf-pill-' + verdictTone(verdict) + ' lf-verdict-badge', title: t.node.verdict }, verdict) : null,
                       h('div', { className: 'lf-node-foot' },
                         h('span', { className: 'lf-mini-tag', title: executor }, clip(executor, 22)),
                         Number.isFinite(attempt) && attempt > 0 ? h('span', { className: 'lf-mini-tag' }, fmt(t.dag.attempt, { n: attempt })) : null,
                         dur !== null ? h('span', { className: 'lf-mini-tag' }, formatDuration(dur)) : null,
-                        isGate ? h('span', { className: 'lf-mini-tag lf-mini-tag-warn' }, t.dag.gateTag) : null));
+                        isGate ? h('span', { className: 'lf-mini-tag lf-mini-tag-warn' }, t.dag.gateTag) : null,
+                        autoReworkCount > 0 ? h('span', { className: 'lf-mini-tag lf-mini-tag-warn lf-mini-tag-rework', title: fmt(t.node.autoReworkCount, { n: autoReworkCount }) }, fmt(t.dag.autoReworkTag, { n: autoReworkCount })) : null,
+                        skipped ? h('span', { className: 'lf-mini-tag lf-mini-tag-skip' }, t.dag.skippedTag) : null,
+                        conditions.map((condition, conditionIndex) => h('span', {
+                          className: 'lf-mini-tag lf-mini-tag-condition', key: 'condition-' + conditionIndex,
+                          title: fmt(t.dag.condition, { value: condition }),
+                        }, condition))));
                   }))),
               layerIndex < layers.length - 1 ? h('div', { className: 'lf-dag-connector', 'aria-hidden': 'true' }, h(Icon, { name: 'arrowRight', size: 17 })) : null);
           }))));
@@ -1223,6 +1603,13 @@ window.__ModuleLoader__.load({
       const run = props.run;
       const def = props.def;
       const node = props.node || {};
+      const liveLog = node.liveLog === undefined || node.liveLog === null ? '' : String(node.liveLog);
+      const liveLogTail = liveLog.length > 6000 ? liveLog.slice(-6000) : liveLog;
+      const liveLogRef = useRef(null);
+      useEffect(function () {
+        const el = liveLogRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      }, [liveLogTail, def && def.id]);
       if (!def) {
         return h('section', { className: 'lf-card lf-node-detail', 'aria-label': t.node.eyebrow },
           h('div', { className: 'lf-node-empty' },
@@ -1237,8 +1624,8 @@ window.__ModuleLoader__.load({
       };
       const status = node.status || 'pending';
       const errorText = node.error || node.lastError;
-      const gate = node.gate;
-      const reworks = (run.reworkFeedback && run.reworkFeedback[def.id]) || [];
+      const gate = node.gate && typeof node.gate === 'object' ? node.gate : null;
+      const reworks = Array.isArray(run.reworkFeedback && run.reworkFeedback[def.id]) ? run.reworkFeedback[def.id] : [];
       const nodeArtifacts = (run.artifacts || []).filter((artifact) => artifactIsActive(artifact) && artifact.nodeId === def.id);
       const duration = Number.isFinite(Number(node.durationMs)) ? Number(node.durationMs)
         : (node.startedAt && node.endedAt ? new Date(node.endedAt).getTime() - new Date(node.startedAt).getTime() : null);
@@ -1248,6 +1635,83 @@ window.__ModuleLoader__.load({
       const attempt = Number.isFinite(Number(node.attempt)) ? Number(node.attempt) : 0;
       const typeLabel = t.nodeTypes[def.type] || def.type || '—';
       const promptText = (node.prompt !== undefined && node.prompt !== null && String(node.prompt)) || def.instructions || '';
+      const result = node.result && typeof node.result === 'object' && !Array.isArray(node.result) ? node.result : null;
+      const findings = result && Array.isArray(result.findings) ? result.findings : [];
+      const checks = result && Array.isArray(result.checks) ? result.checks : [];
+      const verdictText = result && result.verdict !== undefined && result.verdict !== null && result.verdict !== ''
+        ? readableValue(result.verdict) : '';
+      const summaryText = result && result.summary !== undefined && result.summary !== null ? readableValue(result.summary) : '';
+      const routeText = result && result.route !== undefined && result.route !== null && result.route !== ''
+        ? readableValue(result.route) : '';
+      const checkpoint = node.checkpoint == null ? null
+        : (typeof node.checkpoint === 'string' ? { commit: node.checkpoint }
+          : (typeof node.checkpoint === 'object' && !Array.isArray(node.checkpoint) ? node.checkpoint : null));
+      const usage = tokenParts(node.tokenUsage);
+      const usageBits = usage ? [
+        usage.input !== null ? t.node.tokenInput + ' ' + formatCount(usage.input) : '',
+        usage.output !== null ? t.node.tokenOutput + ' ' + formatCount(usage.output) : '',
+        usage.total !== null ? t.node.tokenTotal + ' ' + formatCount(usage.total) : '',
+      ].filter(Boolean) : [];
+      const workspaceAccess = node.workspaceAccess !== undefined && node.workspaceAccess !== null ? readableValue(node.workspaceAccess) : '';
+      const workspacePath = node.workspacePath !== undefined && node.workspacePath !== null ? stringValue(node.workspacePath) : '';
+      const sessionId = node.sessionId !== undefined && node.sessionId !== null && node.sessionId !== '' ? readableValue(node.sessionId) : '';
+      function stringValue(value) {
+        if (typeof value === 'string') return value;
+        return readableValue(value);
+      }
+      function validTime(value) {
+        if (value === undefined || value === null || value === '') return false;
+        return Number.isFinite(new Date(value).getTime());
+      }
+      function changedFilesText(value) {
+        if (Array.isArray(value)) return formatCount(value.length);
+        if (finiteNumber(value) !== null) return formatCount(value);
+        return readableValue(value) || '—';
+      }
+      function findingItem(item, index) {
+        if (item === null || item === undefined) return null;
+        if (typeof item !== 'object' || Array.isArray(item)) {
+          return h('li', { className: 'lf-finding-item', key: index }, h('span', { className: 'lf-finding-text' }, readableValue(item)));
+        }
+        const rawSeverity = item.severity !== undefined ? item.severity : item.level;
+        const severity = rawSeverity !== undefined && rawSeverity !== null && rawSeverity !== '' ? readableValue(rawSeverity) : '';
+        const title = item.title !== undefined && item.title !== '' ? readableValue(item.title)
+          : (item.name !== undefined && item.name !== '' ? readableValue(item.name) : '');
+        const rawMessage = item.message !== undefined ? item.message
+          : (item.detail !== undefined ? item.detail : item.description);
+        const message = rawMessage !== undefined && rawMessage !== null && rawMessage !== '' ? readableValue(rawMessage)
+          : (title ? '' : readableValue(item));
+        return h('li', { className: 'lf-finding-item', key: index },
+          severity ? h('span', { className: 'lf-tag lf-tag-' + severityTone(severity) + ' lf-finding-severity' }, severity) : null,
+          h('div', { className: 'lf-finding-body' },
+            title ? h('strong', null, title) : null,
+            message ? h('span', { className: 'lf-finding-message' }, message) : null));
+      }
+      function checkItem(item, index) {
+        if (item === null || item === undefined) return null;
+        if (typeof item !== 'object' || Array.isArray(item)) {
+          return h('li', { className: 'lf-check-entry', key: index },
+            h('span', { className: 'lf-tag lf-tag-idle' }, t.node.checkUnknown),
+            h('span', { className: 'lf-check-body' }, readableValue(item)));
+        }
+        const title = item.name !== undefined && item.name !== '' ? readableValue(item.name)
+          : (item.title !== undefined && item.title !== '' ? readableValue(item.title)
+            : (item.label !== undefined && item.label !== '' ? readableValue(item.label) : ''));
+        const rawStatus = item.status !== undefined ? item.status : (typeof item.passed === 'boolean' ? (item.passed ? 'passed' : 'failed') : '');
+        const statusText = readableValue(rawStatus);
+        const lowered = statusText.toLowerCase();
+        const passed = item.passed === true || /^(pass|passed|success|succeeded|ok|true)$/.test(lowered);
+        const failed = item.passed === false || /^(fail|failed|error|false|blocked|failure)$/.test(lowered);
+        const tone = passed ? 'success' : (failed ? 'error' : (/(warn|pending|skipped|unknown)/.test(lowered) ? (/(warn|pending)/.test(lowered) ? 'warn' : 'idle') : 'idle'));
+        const label = passed ? t.node.checkPassed : (failed ? t.node.checkFailed : (statusText || t.node.checkUnknown));
+        const rawDetail = item.detail !== undefined ? item.detail : (item.message !== undefined ? item.message : item.reason);
+        const detail = rawDetail !== undefined && rawDetail !== null && rawDetail !== '' ? readableValue(rawDetail) : '';
+        return h('li', { className: 'lf-check-entry', key: index },
+          h('span', { className: 'lf-tag lf-tag-' + tone + ' lf-check-status' }, label),
+          h('div', { className: 'lf-check-body' },
+            title ? h('strong', null, title) : (!detail ? h('span', null, statusText || t.node.checkUnknown) : null),
+            detail ? h('span', { className: 'lf-check-detail' }, detail) : null));
+      }
       return h('section', { className: 'lf-card lf-node-detail', 'aria-labelledby': 'lf-node-detail-title' },
         h('div', { className: 'lf-section-head' },
           h('div', null,
@@ -1262,7 +1726,26 @@ window.__ModuleLoader__.load({
           kv(t.node.attempt, String(attempt) + (def.maxAttempts ? ' / ' + def.maxAttempts : '')),
           duration !== null && Number.isFinite(duration) && duration >= 0 ? kv(t.node.duration, formatDuration(duration)) : null,
           Number.isFinite(Number(node.exitCode)) ? kv(t.node.exitCode, String(node.exitCode)) : null,
-          kv(t.node.nodeId, def.id)),
+          kv(t.node.nodeId, def.id),
+          workspaceAccess ? kv(t.node.workspaceAccess, workspaceAccess) : null,
+          workspacePath ? kv(t.node.workspacePath, h('code', { className: 'lf-path lf-workspace-path' }, workspacePath), true) : null,
+          sessionId ? kv(t.node.sessionId, h('code', { className: 'lf-mono lf-session-id' }, sessionId), true) : null,
+          usage ? kv(t.node.tokenUsage, h('span', { className: 'lf-token-usage' }, usageBits.join(' · '))) : null),
+        checkpoint ? h('div', { className: 'lf-checkpoint-card' },
+          h('div', { className: 'lf-subhead' }, h(Icon, { name: 'file', size: 15 }), h('strong', null, t.node.checkpoint)),
+          h('div', { className: 'lf-kv-grid' },
+            checkpoint.commit !== undefined && checkpoint.commit !== null && checkpoint.commit !== ''
+              ? kv(t.node.checkpointCommit, h('code', { className: 'lf-mono lf-commit-code' }, readableValue(checkpoint.commit))) : null,
+            checkpoint.branch !== undefined && checkpoint.branch !== null && checkpoint.branch !== ''
+              ? kv(t.node.checkpointBranch, h('code', { className: 'lf-mono' }, readableValue(checkpoint.branch))) : null,
+            checkpoint.changedFiles !== undefined || finiteNumber(checkpoint.insertions) !== null || finiteNumber(checkpoint.deletions) !== null
+              ? kv(t.node.changedFiles, h('span', { className: 'lf-checkpoint-diff' },
+                checkpoint.changedFiles !== undefined && checkpoint.changedFiles !== null
+                  ? h('span', { className: 'lf-checkpoint-files' }, changedFilesText(checkpoint.changedFiles)) : null,
+                finiteNumber(checkpoint.insertions) !== null
+                  ? h('span', { className: 'lf-diff-add lf-mono' }, '+' + formatCount(checkpoint.insertions)) : null,
+                finiteNumber(checkpoint.deletions) !== null
+                  ? h('span', { className: 'lf-diff-del lf-mono' }, '-' + formatCount(checkpoint.deletions)) : null)) : null)) : null,
         gate ? h('div', { className: 'lf-gate-result' },
           h('div', { className: 'lf-gate-result-head' },
             h('strong', null, t.node.gateTitle),
@@ -1272,6 +1755,22 @@ window.__ModuleLoader__.load({
             gate.targetNodeId ? kv(t.node.gateTarget, titleOf(gate.targetNodeId)) : null,
             gate.decidedAt ? kv(t.node.gateAt, localDate(gate.decidedAt, lang, true)) : null,
             Number.isFinite(Number(gate.round)) && Number(gate.round) > 0 ? kv(t.node.gateRound, String(gate.round)) : null)) : null,
+        result ? h('div', { className: 'lf-result-card' },
+          h('div', { className: 'lf-result-head' },
+            h('strong', null, t.node.resultTitle),
+            verdictText ? h('span', { className: 'lf-pill lf-pill-sm lf-pill-' + verdictTone(verdictText) + ' lf-verdict-badge' }, verdictText) : null),
+          summaryText ? h('div', { className: 'lf-result-summary-row' },
+            h('span', { className: 'lf-result-label' }, t.node.summary), h('p', { className: 'lf-result-summary' }, summaryText)) : null,
+          routeText ? h('div', { className: 'lf-result-summary-row' },
+            h('span', { className: 'lf-result-label' }, t.node.route), h('code', { className: 'lf-mono lf-result-route' }, routeText)) : null,
+          h('div', { className: 'lf-result-group' },
+            h('span', { className: 'lf-result-label' }, t.node.findings + ' (' + findings.length + ')'),
+            findings.length ? h('ul', { className: 'lf-result-list lf-findings-list' }, findings.map(findingItem))
+              : h('p', { className: 'lf-result-empty' }, t.node.noFindings)),
+          h('div', { className: 'lf-result-group' },
+            h('span', { className: 'lf-result-label' }, t.node.checks + ' (' + checks.length + ')'),
+            checks.length ? h('ul', { className: 'lf-result-list lf-checks-list' }, checks.map(checkItem))
+              : h('p', { className: 'lf-result-empty' }, t.node.noChecks))) : null,
         errorText ? h('div', { className: 'lf-error-card' },
           h('div', { className: 'lf-error-card-head' }, h(Icon, { name: 'alert', size: 15 }),
             h('strong', null, node.error ? t.node.error : t.node.lastError)),
@@ -1284,6 +1783,24 @@ window.__ModuleLoader__.load({
               n: item.round || index + 1, from: item.fromTitle || titleOf(item.from) || '—', time: localDate(item.at, lang, true),
             })),
             h('p', null, item.comment || t.node.gateEmptyComment)))) : null,
+        liveLogTail || status === 'running' || validTime(node.lastActivityAt) || validTime(node.heartbeatAt)
+          ? h('div', { className: 'lf-live-activity' },
+            h('div', { className: 'lf-subhead' }, h(Icon, { name: 'terminal', size: 15 }), h('strong', null, t.node.liveLog),
+              h('span', { className: 'lf-count-text' }, t.node.liveLogTail)),
+            h('div', { className: 'lf-live-meta' },
+              validTime(node.lastActivityAt) ? h('span', { className: 'lf-live-time-item lf-live-last-activity' },
+                h(Icon, { name: 'clock', size: 13 }),
+                h('span', null, t.node.lastActivity + ' ' + localDate(node.lastActivityAt, lang, true))) : null,
+              validTime(node.heartbeatAt) ? h('span', { className: 'lf-live-time-item lf-live-heartbeat', title: t.node.heartbeat },
+                h(Icon, { name: 'refresh', size: 13 }),
+                h('span', null, fmt(t.node.heartbeatOnly, { time: localDate(node.heartbeatAt, lang, true) }))) : null,
+              !validTime(node.lastActivityAt) && !validTime(node.heartbeatAt)
+                ? h('span', { className: 'lf-hint' }, t.node.noActivity) : null),
+            liveLogTail.trim()
+              ? h('pre', {
+                ref: liveLogRef, className: 'lf-pre lf-live-log', tabIndex: 0, 'aria-label': t.node.liveLogAria,
+              }, liveLogTail)
+              : h('div', { className: 'lf-live-empty' }, t.node.liveLogEmpty)) : null,
         promptText ? h('details', { className: 'lf-details' },
           h('summary', null, t.node.prompt, h('span', { className: 'lf-details-extra' }, ' · ' + formatBytes(new TextEncoder().encode(promptText).length, t))),
           h('div', { className: 'lf-details-body' },
@@ -1559,6 +2076,12 @@ window.__ModuleLoader__.load({
         if (id && id !== 'auto' && !providers.includes(id)) providers.push(id);
       });
       if (!providers.length) providers.push('auto');
+      const wsInfo = run.workspaceInfo && typeof run.workspaceInfo === 'object' ? run.workspaceInfo : null;
+      const wsMode = wsInfo && wsInfo.mode === 'worktree' ? 'worktree' : 'shared';
+      const checkpointCount = defs.reduce((count, def) => count + (run.nodes && run.nodes[def.id] && run.nodes[def.id].checkpoint ? 1 : 0), 0);
+      const autoReworkCount = Number.isFinite(Number(run.autoReworkCount)) ? Number(run.autoReworkCount) : (Array.isArray(run.autoReworkHistory) ? run.autoReworkHistory.length : 0);
+      const runTokens = tokenParts(run.usage);
+      const tokenLimit = finiteNumber(run.policy && run.policy.maxTokensPerRun);
 
       async function operate(op) {
         if (busyOp) return;
@@ -1600,6 +2123,12 @@ window.__ModuleLoader__.load({
       if (isTerminal && !confirmDelete) {
         controlButtons.push(h(Button, { key: 'delete', variant: 'ghost', className: 'lf-btn-quiet-danger', icon: 'trash', disabled: Boolean(busyOp), onClick: () => { setConfirmDelete(true); setActionError(''); } }, t.desk.deleteRun));
       }
+      if (typeof props.onDiagnostics === 'function') {
+        controlButtons.push(h(DiagnosticsControl, {
+          key: 'diagnostics', runId: run.id, onDiagnostics: props.onDiagnostics,
+          variant: 'ghost', size: 'sm', buttonLabel: t.diagnostics.copy,
+        }));
+      }
 
       return h('div', { className: 'lf-detail' },
         h('section', { className: 'lf-card lf-run-head', 'aria-labelledby': 'lf-run-title' },
@@ -1614,6 +2143,28 @@ window.__ModuleLoader__.load({
             h(Icon, { name: 'lock', size: 16 }), h('strong', null, fmt(t.desk.gateSummary, { n: gates.length }))) : null,
           actionError ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
             h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, actionError)) : null,
+          run.budgetExceeded ? h('div', { className: 'lf-banner lf-banner-warn lf-budget-banner', role: 'status' },
+            h(Icon, { name: 'alert', size: 16 }),
+            h('span', { className: 'lf-grow' }, run.budgetOverride ? t.workspace.budgetOverridden : t.workspace.budgetExceeded)) : null,
+          h('div', { className: 'lf-run-context', 'aria-label': t.workspace.title },
+            wsInfo ? h('span', { className: 'lf-context-chip ' + (wsMode === 'worktree' ? 'lf-context-chip-brand' : 'lf-context-chip-muted') },
+              h(Icon, { name: wsMode === 'worktree' ? 'folder' : 'alert', size: 13 }),
+              h('span', null, t.workspace[wsMode] || wsMode)) : null,
+            wsInfo && wsInfo.integrationBranch ? h('span', { className: 'lf-context-chip' },
+              h('span', null, t.workspace.integrationBranch + '：'), h('code', { className: 'lf-mono' }, readableValue(wsInfo.integrationBranch))) : null,
+            wsInfo && wsInfo.integrationPath ? h('span', { className: 'lf-context-chip lf-context-path', title: wsInfo.integrationPath },
+              h('span', null, t.workspace.integrationPath + '：'), h('code', { className: 'lf-mono' }, clampText(wsInfo.integrationPath, 48))) : null,
+            wsInfo && wsInfo.reason ? h('span', { className: 'lf-context-chip lf-context-chip-warn', title: readableValue(wsInfo.reason) },
+              h('span', null, t.workspace.reason + '：' + readableValue(wsInfo.reason))) : null,
+            checkpointCount ? h('span', { className: 'lf-context-chip' }, h(Icon, { name: 'check', size: 13 }), h('span', null, fmt(t.workspace.checkpointCount, { n: checkpointCount }))) : null,
+            autoReworkCount ? h('span', { className: 'lf-context-chip lf-context-chip-warn' }, h(Icon, { name: 'refresh', size: 13 }), h('span', null, fmt(t.workspace.autoReworkCount, { n: autoReworkCount }))) : null,
+            runTokens ? h('span', { className: 'lf-context-chip', title: t.workspace.tokenUsage },
+              h(Icon, { name: 'terminal', size: 13 }),
+              h('span', null, t.workspace.totalToken + ' ' + formatCount(runTokens.total) +
+                (tokenLimit !== null && tokenLimit > 0 ? ' / ' + formatCount(tokenLimit) : '') +
+                (runTokens.input !== null || runTokens.output !== null ? '（' + fmt(t.workspace.inputToken) + ' ' + (runTokens.input === null ? '—' : formatCount(runTokens.input)) + ' · ' + t.workspace.outputToken + ' ' + (runTokens.output === null ? '—' : formatCount(runTokens.output)) + '）' : ''))) : null,
+            tokenLimit !== null && tokenLimit > 0 ? h('span', { className: 'lf-context-chip ' + (run.budgetExceeded ? 'lf-context-chip-error' : 'lf-context-chip-muted') },
+              h('span', null, t.workspace.budget + '：' + (run.budgetExceeded ? t.workspace.budgetPaused : t.workspace.budgetOk))) : null),
           confirmDelete ? h('div', { className: 'lf-confirm', role: 'alertdialog', 'aria-labelledby': 'lf-confirm-title' },
             h('div', { className: 'lf-confirm-icon' }, h(Icon, { name: 'trash', size: 18 })),
             h('div', { className: 'lf-confirm-text' },
@@ -1770,8 +2321,9 @@ window.__ModuleLoader__.load({
       const saved = savedPlans.length ? h(SavedPlans, {
         plans: savedPlans, onStart: props.onStartExisting, onDelete: props.onDeletePlan,
       }) : null;
+      const metrics = data.metrics && typeof data.metrics === 'object' ? h(MetricsSummary, { metrics: data.metrics }) : null;
       if (!runs.length) {
-        return h('div', { className: 'lf-desk-empty' }, saved, h(EmptyDesk, { onCreate: props.onOpenCreate }));
+        return h(React.Fragment, null, metrics, h('div', { className: 'lf-desk-empty' }, saved, h(EmptyDesk, { onCreate: props.onOpenCreate })));
       }
 
       const queue = h('aside', { className: 'lf-card lf-queue', 'aria-labelledby': 'lf-queue-title' },
@@ -1808,7 +2360,7 @@ window.__ModuleLoader__.load({
           key: selectedRun.id,
           run: selectedRun, selectedNodeId: selectedNodeId, onSelectNode: setSelectedNodeId,
           onControl: props.onControl, onDeleteRun: props.onDeleteRun, onApprove: props.onApprove, onReject: props.onReject,
-          onReadArtifact: props.onReadArtifact,
+          onReadArtifact: props.onReadArtifact, onDiagnostics: props.onDiagnostics,
         });
       } else if (props.selectedRunId && props.detailLoading) {
         detail = h('div', { className: 'lf-detail' },
@@ -1827,7 +2379,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'lf-state-icon' }, h(Icon, { name: 'list', size: 24 })),
             h('p', null, t.desk.selectHint)));
       }
-      return h(React.Fragment, null, saved, h('div', { className: 'lf-desk' }, queue, detail));
+      return h(React.Fragment, null, metrics, saved, h('div', { className: 'lf-desk' }, queue, detail));
     }
 
     function RunsTable(props) {
@@ -2179,6 +2731,12 @@ window.__ModuleLoader__.load({
         range('nodeTimeoutSec', t.settings.nodeTimeout, 10, 7200);
         range('maxAttempts', t.settings.maxAttempts, 1, 5);
         range('mockDelayMs', t.settings.mockDelay, 0, 10000);
+        if (!['auto', 'shared'].includes(draft.workspaceMode || 'auto')) errors.workspaceMode = t.settings.invalidWorkspaceMode;
+        range('idleTimeoutSec', t.settings.idleTimeoutSec, 30, 3600);
+        range('autoReworkMax', t.settings.autoReworkMax, 0, 3);
+        if (!Number.isInteger(draft.maxTokensPerRun) || (draft.maxTokensPerRun !== 0 && (draft.maxTokensPerRun < 1000 || draft.maxTokensPerRun > 100000000))) {
+          errors.maxTokensPerRun = t.settings.invalidTokenLimit;
+        }
         const dp = draft.defaultProvider;
         if (dp && dp !== 'auto' && dp !== 'mock' && providerCfg[dp] && providerCfg[dp].enabled === false) {
           errors.defaultProvider = t.settings.disabledDefault;
@@ -2296,7 +2854,49 @@ window.__ModuleLoader__.load({
                 'aria-describedby': describedBy('maxAttempts', 'lf-set-max-attempts-hint', 'lf-set-maxAttempts-error'),
               }),
               h('span', { className: 'lf-hint', id: 'lf-set-max-attempts-hint' }, t.settings.maxAttemptsHint),
-              errorText('maxAttempts'))),
+              errorText('maxAttempts')),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-workspace-mode' }, t.settings.workspaceMode),
+              h('select', {
+                id: 'lf-set-workspace-mode', className: 'lf-select', value: draft.workspaceMode || 'auto', disabled: saving,
+                onChange: (event) => setField('workspaceMode', event.target.value),
+                'aria-invalid': visibleErrors.workspaceMode ? 'true' : undefined,
+                'aria-describedby': describedBy('workspaceMode', 'lf-set-workspace-mode-hint', 'lf-set-workspaceMode-error'),
+              },
+                h('option', { value: 'auto' }, t.settings.workspaceModeAuto),
+                h('option', { value: 'shared' }, t.settings.workspaceModeShared)),
+              h('span', { className: 'lf-hint', id: 'lf-set-workspace-mode-hint' }, t.settings.workspaceModeHint),
+              errorText('workspaceMode')),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-idle-timeout' }, t.settings.idleTimeoutSec),
+              h('input', {
+                id: 'lf-set-idle-timeout', className: 'lf-input', type: 'number', min: 30, max: 3600, step: 1, inputMode: 'numeric',
+                value: numberInput('idleTimeoutSec'), onChange: (event) => setField('idleTimeoutSec', event.target.value === '' ? NaN : Number(event.target.value)),
+                disabled: saving, 'aria-invalid': visibleErrors.idleTimeoutSec ? 'true' : undefined,
+                'aria-describedby': describedBy('idleTimeoutSec', 'lf-set-idle-timeout-hint', 'lf-set-idleTimeoutSec-error'),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-set-idle-timeout-hint' }, t.settings.idleTimeoutSecHint),
+              errorText('idleTimeoutSec')),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-auto-rework' }, t.settings.autoReworkMax),
+              h('input', {
+                id: 'lf-set-auto-rework', className: 'lf-input', type: 'number', min: 0, max: 3, step: 1, inputMode: 'numeric',
+                value: numberInput('autoReworkMax'), onChange: (event) => setField('autoReworkMax', event.target.value === '' ? NaN : Number(event.target.value)),
+                disabled: saving, 'aria-invalid': visibleErrors.autoReworkMax ? 'true' : undefined,
+                'aria-describedby': describedBy('autoReworkMax', 'lf-set-auto-rework-hint', 'lf-set-autoReworkMax-error'),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-set-auto-rework-hint' }, t.settings.autoReworkMaxHint),
+              errorText('autoReworkMax')),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-set-token-limit' }, t.settings.maxTokensPerRun),
+              h('input', {
+                id: 'lf-set-token-limit', className: 'lf-input', type: 'number', min: 0, max: 100000000, step: 1000, inputMode: 'numeric',
+                value: numberInput('maxTokensPerRun'), onChange: (event) => setField('maxTokensPerRun', event.target.value === '' ? NaN : Number(event.target.value)),
+                disabled: saving, 'aria-invalid': visibleErrors.maxTokensPerRun ? 'true' : undefined,
+                'aria-describedby': describedBy('maxTokensPerRun', 'lf-set-token-limit-hint', 'lf-set-maxTokensPerRun-error'),
+              }),
+              h('span', { className: 'lf-hint', id: 'lf-set-token-limit-hint' }, t.settings.maxTokensPerRunHint),
+              errorText('maxTokensPerRun'))),
           h('div', { className: 'lf-switch-list' },
             h(Toggle, {
               id: 'lf-set-auto-start', label: t.settings.autoStart, description: t.settings.autoStartDesc,
@@ -2412,6 +3012,10 @@ window.__ModuleLoader__.load({
                   h(Icon, { name: 'alert', size: 14 }),
                   h('span', null, h('strong', null, t.settings.riskyTitle + '：'), t.settings.riskyNote)) : null));
           }))),
+        typeof props.onDiagnostics === 'function' ? h(DiagnosticsControl, {
+          placement: 'settings', label: t.diagnostics.toolTitle, desc: t.diagnostics.toolDesc,
+          onDiagnostics: props.onDiagnostics, variant: 'secondary',
+        }) : null,
         saveError ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
           h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, saveError)) : null,
         savebar);
@@ -2424,13 +3028,13 @@ window.__ModuleLoader__.load({
         newBtn: '新建自定义模板', edit: '编辑', del: '删除', confirm: '确认删除？', save: '保存模板', saving: '保存中…',
         id: '模板 ID（小写字母/数字/短横线）', name: '模板名称', desc: '适用场景说明', json: '工作流 JSON（nodes/edges/workflow 骨架）',
         empty: '尚无自定义模板', builtin: '内置', custom: '自定义', cancel: '取消', saved: '模板已保存。', deleted: '模板已删除。',
-        invalidJson: '工作流不是合法 JSON：',
+        invalidJson: '工作流不是合法 JSON：', version: '版本', params: '模板参数（JSON 数组）', invalidParams: '模板参数必须是 JSON 数组：',
       } : {
         title: 'R&D workflow templates', hint: 'Choose built-ins when creating a run. Saved custom templates are reusable and support {{goal}}, {{title}} and {{conversation}} placeholders.',
         newBtn: 'New custom template', edit: 'Edit', del: 'Delete', confirm: 'Confirm delete?', save: 'Save template', saving: 'Saving…',
         id: 'Template ID (lowercase letters, digits, dashes)', name: 'Template name', desc: 'When to use it', json: 'Workflow JSON (nodes/edges/workflow skeleton)',
         empty: 'No custom templates yet', builtin: 'Built-in', custom: 'Custom', cancel: 'Cancel', saved: 'Template saved.', deleted: 'Template deleted.',
-        invalidJson: 'Workflow is not valid JSON: ',
+        invalidJson: 'Workflow is not valid JSON: ', version: 'Version', params: 'Template parameters (JSON array)', invalidParams: 'Template parameters must be a JSON array: ',
       };
       const templates = props.data.templates || [];
       const builtin = templates.filter((item) => item.builtin);
@@ -2442,7 +3046,7 @@ window.__ModuleLoader__.load({
       const [confirmId, setConfirmId] = useState(null);
       function newTemplate() {
         setError(''); setMessage('');
-        setEditing({ id: '', title: '', description: '', json: JSON.stringify({
+        setEditing({ id: '', title: '', description: '', params: '[]', version: 1, json: JSON.stringify({
           title: '{{title}}', goal: '{{goal}}', conversationContext: '{{conversation}}',
           nodes: [
             { id: 'builder', title: '实现', type: 'agent', role: 'builder', provider: 'auto', dependsOn: [], instructions: '完成目标：{{goal}}。结合对话上下文：{{conversation}}。', artifacts: [{ id: 'report', name: '实现报告', path: 'implementation.md', mediaType: 'text/markdown', required: false }] },
@@ -2454,7 +3058,7 @@ window.__ModuleLoader__.load({
         setError(''); setMessage(''); setBusy(item.id);
         try {
           const full = await rpc('getTemplate', { templateId: item.id });
-          setEditing({ id: full.id, title: full.title || '', description: full.description || '', json: JSON.stringify(full.workflow, null, 2) });
+          setEditing({ id: full.id, title: full.title || '', description: full.description || '', params: JSON.stringify(Array.isArray(full.params) ? full.params : [], null, 2), version: full.version || item.version || 1, json: JSON.stringify(full.workflow, null, 2) });
         } catch (err) { setError(err && err.message ? err.message : String(err)); }
         finally { setBusy(''); }
       }
@@ -2462,11 +3066,15 @@ window.__ModuleLoader__.load({
         if (!editing || busy) return;
         setError(''); setMessage('');
         let workflow;
+        let params;
         try { workflow = JSON.parse(editing.json); }
         catch (err) { setError(l.invalidJson + (err.message || String(err))); return; }
+        try { params = JSON.parse(editing.params || '[]'); }
+        catch (err) { setError(l.invalidParams + (err.message || String(err))); return; }
+        if (!Array.isArray(params)) { setError(l.invalidParams + '[]'); return; }
         setBusy('save');
         try {
-          await rpc('saveTemplate', Object.assign({ title: editing.title, description: editing.description, workflow }, editing.id.trim() ? { templateId: editing.id.trim() } : {}));
+          await rpc('saveTemplate', Object.assign({ title: editing.title, description: editing.description, workflow, params }, editing.id.trim() ? { templateId: editing.id.trim() } : {}));
           setMessage(l.saved); setEditing(null);
           await props.onRefresh();
         } catch (err) { setError(err && err.message ? err.message : String(err)); }
@@ -2485,7 +3093,7 @@ window.__ModuleLoader__.load({
         h('p', { className: 'lf-section-sub' }, l.hint),
         h('div', { className: 'lf-template-chips' }, builtin.map((item) => h('span', { className: 'lf-upstream-chip', key: item.id, title: item.id }, nameOf(item) + ' · ' + item.nodeCount + ' · ' + item.gateCount + ' gate'))),
         custom.length ? h('div', { className: 'lf-template-list' }, custom.map((item) => h('div', { className: 'lf-template-row', key: item.id },
-          h('div', { className: 'lf-template-main' }, h('strong', null, nameOf(item)), h('span', { className: 'lf-hint' }, 'ID: ' + item.id + ' · ' + item.nodeCount + ' nodes · ' + item.gateCount + ' gates')),
+          h('div', { className: 'lf-template-main' }, h('strong', null, nameOf(item)), h('span', { className: 'lf-hint' }, 'ID: ' + item.id + ' · v' + (Number(item.version) || 1) + ' · ' + item.nodeCount + ' nodes · ' + item.gateCount + ' gates' + (Array.isArray(item.params) && item.params.length ? ' · ' + item.params.length + ' params' : ''))),
           confirmId === item.id
             ? h('div', { className: 'lf-saved-actions' }, h('span', { className: 'lf-saved-confirm' }, l.confirm),
               h(Button, { size: 'sm', variant: 'danger-solid', busy: busy === item.id, disabled: Boolean(busy), onClick: () => remove(item.id) }, l.del),
@@ -2500,6 +3108,8 @@ window.__ModuleLoader__.load({
             h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.id), h('input', { className: 'lf-input lf-mono', type: 'text', value: editing.id, placeholder: 'team-review', disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { id: event.target.value })) })),
             h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.name), h('input', { className: 'lf-input', type: 'text', value: editing.title, disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { title: event.target.value })) }))),
           h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.desc), h('input', { className: 'lf-input', type: 'text', value: editing.description, disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { description: event.target.value })) })),
+          h('div', { className: 'lf-template-version', role: 'note' }, l.version + ' v' + (Number(editing.version) || 1) + ' · ' + l.params),
+          h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.params), h('textarea', { className: 'lf-textarea lf-mono lf-template-params', rows: 4, spellCheck: false, value: editing.params, placeholder: '[{"key":"audience","label":"目标读者","default":"开发者"}]', disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { params: event.target.value })) })),
           h('label', { className: 'lf-field' }, h('span', { className: 'lf-label' }, l.json), h('textarea', { className: 'lf-textarea lf-template-json', rows: 12, spellCheck: false, value: editing.json, disabled: busy === 'save', onChange: (event) => setEditing(Object.assign({}, editing, { json: event.target.value })) })),
           h('div', { className: 'lf-approval-actions' }, h(Button, { variant: 'ghost', onClick: () => setEditing(null), disabled: busy === 'save' }, l.cancel), h(Button, { variant: 'primary', icon: 'check', busy: busy === 'save', disabled: busy === 'save', onClick: save }, busy === 'save' ? l.saving : l.save))) : null);
     }
@@ -2520,6 +3130,36 @@ window.__ModuleLoader__.load({
         h(Icon, { name: 'loop', size: 15 }),
         h('span', null, t.desk.chatLaunch),
         turns ? h('span', { className: 'lf-chat-count', 'aria-hidden': 'true' }, String(turns)) : null);
+    }
+
+    // A compact DSH-native reminder in the conversation header. It only appears
+    // while at least one run is waiting for a human decision and opens the same
+    // pending run in the loopautogo panel.
+    function PendingReviewIndicator(props) {
+      const t = copy();
+      const [pending, setPending] = useState(0);
+      useEffect(function () {
+        let alive = true;
+        async function load() {
+          try {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            const snapshot = await rpc('state', {});
+            if (alive) setPending(Array.isArray(snapshot?.pendingGates) ? snapshot.pendingGates.length : 0);
+          } catch (_) {}
+        }
+        void load();
+        const timer = setInterval(load, 4000);
+        return function () { alive = false; clearInterval(timer); };
+      }, []);
+      if (!pending) return null;
+      return h('button', {
+        type: 'button', className: 'lf-chat-launch lf-pending-bell',
+        title: t.desk.pendingReviewAria, 'aria-label': t.desk.pendingReviewAria,
+        onClick: function () { try { props.onOpen?.(); } catch (_) {} },
+      },
+        h(Icon, { name: 'lock', size: 14 }),
+        h('span', null, t.desk.pending),
+        h('span', { className: 'lf-chat-count', 'aria-hidden': 'true' }, String(pending)));
     }
 
     function Page() {
@@ -2685,8 +3325,9 @@ window.__ModuleLoader__.load({
         notify(t.toasts.planDeleted, 'success');
         await requestState(selectedRef.current, { silent: true, force: true });
       }
-      async function handleApproveGate(runId, nodeId, comment) {
-        await rpc('approveGate', { runId: runId, nodeId: nodeId, comment: comment });
+      async function handleApproveGate(runId, nodeId, comment, options) {
+        const checkedItems = options && Array.isArray(options.checkedItems) ? options.checkedItems : undefined;
+        await rpc('approveGate', { runId: runId, nodeId: nodeId, comment: comment, ...(checkedItems ? { checkedItems } : {}) });
         notify(t.toasts.approved, 'success');
         await requestState(runId, { silent: true, force: true });
       }
@@ -2697,6 +3338,18 @@ window.__ModuleLoader__.load({
       }
       async function handleReadArtifact(runId, artifactId, signal) {
         return rpc('readArtifact', { runId: runId, artifactId: artifactId }, signal);
+      }
+      async function handleDiagnostics(runId) {
+        const snapshot = await rpc('diagnostics', runId ? { runId } : {});
+        const text = JSON.stringify(snapshot, null, 2);
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(text);
+            notify(t.diagnostics.copied, 'success');
+            return { copied: true };
+          }
+        } catch (_) { /* fall back to a selectable modal */ }
+        return { copied: false, text };
       }
       async function handleCreate(payload, start) {
         const plan = await rpc('generatePlan', payload);
@@ -2871,7 +3524,7 @@ window.__ModuleLoader__.load({
         panel = h(React.Fragment, null,
           h(SettingsPanel, {
             data: data, draft: settingsDraft, dirty: settingsDirty, onChange: changeSettingsDraft,
-            onSave: handleSaveSettings, onDetect: handleDetectProviders,
+            onSave: handleSaveSettings, onDetect: handleDetectProviders, onDiagnostics: handleDiagnostics,
           }),
           h(TemplateManager, { data: data, onRefresh: manualRefreshState }));
       } else {
@@ -2881,7 +3534,7 @@ window.__ModuleLoader__.load({
           onStartExisting: handleStartExisting, onDeletePlan: handleDeletePlan,
           onControl: handleControl, onDeleteRun: handleDeleteRun,
           onApprove: handleApproveGate, onReject: handleRejectGate,
-          onReadArtifact: handleReadArtifact, onRefresh: manualRefreshState,
+          onReadArtifact: handleReadArtifact, onRefresh: manualRefreshState, onDiagnostics: handleDiagnostics,
         });
       }
 
@@ -3487,6 +4140,80 @@ window.__ModuleLoader__.load({
       .lf-template-main { min-width:0; display:flex; flex-direction:column; gap:2px; }
       .lf-template-editor { display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid var(--lf-b2); border-radius:10px; background:var(--lf-l2); }
       .lf-template-json { font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:12px; min-height:220px; white-space:pre; }
+      .lf-template-params { font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:12px; min-height:84px; white-space:pre; }
+      .lf-template-version { font-size:12px; color:var(--lf-muted); }
+
+      /* v0.3: run context, metrics, diagnostics */
+      .lf-metrics { padding:12px 14px; margin-bottom:12px; }
+      .lf-metrics-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:9px; }
+      .lf-metrics-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(128px, 1fr)); gap:8px; }
+      .lf-metric-card { display:flex; flex-direction:column; gap:2px; min-width:0; padding:8px 10px; border:1px solid var(--lf-b1); border-radius:9px; background:var(--lf-l2); }
+      .lf-metric-label { font-size:11.5px; color:var(--lf-muted); }
+      .lf-metric-value { font-size:19px; line-height:1.25; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+      .lf-metric-hint { font-size:11px; line-height:1.35; color:var(--lf-muted); overflow-wrap:anywhere; }
+      .lf-run-context { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; }
+      .lf-context-chip { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:3px 8px; border:1px solid var(--lf-b1); border-radius:999px;
+        background:var(--lf-l2); color:var(--lf-text); font-size:11.5px; line-height:1.45; }
+      .lf-context-chip > span { min-width:0; overflow-wrap:anywhere; }
+      .lf-context-chip-brand { border-color:color-mix(in srgb, var(--lf-brand) 38%, var(--lf-b1)); background:color-mix(in srgb, var(--lf-brand) 10%, var(--lf-l1)); }
+      .lf-context-chip-muted { color:var(--lf-muted); }
+      .lf-context-chip-warn { border-color:color-mix(in srgb, var(--lf-warn) 42%, var(--lf-b1)); background:color-mix(in srgb, var(--lf-warn) 10%, var(--lf-l1)); }
+      .lf-context-chip-error { border-color:color-mix(in srgb, var(--lf-error) 45%, var(--lf-b1)); background:color-mix(in srgb, var(--lf-error) 10%, var(--lf-l1)); color:var(--lf-error); }
+      .lf-context-path { max-width:min(100%, 380px); }
+      .lf-budget-banner { margin-top:9px; }
+      .lf-diagnostics-control { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:9px; padding:10px 12px; border:1px solid var(--lf-b1); border-radius:10px; background:var(--lf-l1); }
+      .lf-diagnostics-control.lf-settings-section { margin:0; }
+      .lf-diagnostics-copy { min-width:0; flex:1 1 210px; }
+      .lf-diagnostics-copy h3 { font-size:13.5px; margin-bottom:2px; }
+      .lf-diagnostics-error { flex-basis:100%; margin-top:2px; }
+      .lf-diagnostics-text { width:100%; min-height:240px; resize:vertical; white-space:pre; overflow:auto; }
+      .lf-run-actions .lf-diagnostics-control { padding:0; border:0; background:transparent; gap:0; }
+      .lf-run-actions .lf-diagnostics-btn.lf-btn { height:30px; padding:5px 9px; font-size:12px; }
+
+      /* v0.3: node checkpoint, result, live activity */
+      .lf-workspace-path, .lf-session-id, .lf-commit-code, .lf-result-route { overflow-wrap:anywhere; word-break:break-word; }
+      .lf-token-usage { font-variant-numeric:tabular-nums; }
+      .lf-checkpoint-card, .lf-result-card, .lf-live-activity { margin-top:12px; padding:10px 12px; border:1px solid var(--lf-b1); border-radius:10px; background:var(--lf-l2); }
+      .lf-checkpoint-card .lf-kv-grid, .lf-result-card .lf-kv-grid { margin-top:7px; }
+      .lf-checkpoint-diff { display:inline-flex; align-items:center; flex-wrap:wrap; gap:7px; }
+      .lf-diff-add { color:var(--lf-success); font-weight:650; }
+      .lf-diff-del { color:var(--lf-error); font-weight:650; }
+      .lf-result-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+      .lf-verdict-badge { text-transform:uppercase; letter-spacing:.03em; }
+      .lf-tag-error { color:var(--lf-error); background:color-mix(in srgb, var(--lf-error) 10%, var(--lf-l1)); border-color:color-mix(in srgb, var(--lf-error) 34%, var(--lf-b1)); }
+      .lf-result-summary-row { display:flex; align-items:flex-start; gap:8px; margin-top:6px; }
+      .lf-result-label { flex:none; min-width:52px; font-size:11.5px; font-weight:650; color:var(--lf-muted); padding-top:2px; }
+      .lf-result-summary { margin:0; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+      .lf-result-group { margin-top:10px; }
+      .lf-result-group > .lf-result-label { display:block; margin-bottom:5px; padding-top:0; }
+      .lf-result-list { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:5px; }
+      .lf-result-empty { margin:0; font-size:12px; color:var(--lf-muted); }
+      .lf-result-route { font-size:12px; overflow-wrap:anywhere; }
+      .lf-finding-item, .lf-check-entry { display:flex; align-items:flex-start; flex-wrap:wrap; gap:7px; padding:6px 8px; border:1px solid var(--lf-b1); border-radius:8px; background:var(--lf-l1); font-size:12.5px; }
+      .lf-finding-body, .lf-check-body { flex:1 1 180px; min-width:0; display:flex; flex-direction:column; gap:2px; overflow-wrap:anywhere; }
+      .lf-finding-message, .lf-check-detail { color:var(--lf-muted); font-size:12px; line-height:1.5; }
+      .lf-finding-text { flex:1 1 180px; overflow-wrap:anywhere; }
+      .lf-live-activity .lf-subhead { margin-bottom:6px; }
+      .lf-live-meta { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; margin-bottom:7px; font-size:11.5px; color:var(--lf-muted); }
+      .lf-live-time-item { display:inline-flex; align-items:center; gap:4px; min-width:0; overflow-wrap:anywhere; }
+      .lf-live-log { margin:0; max-height:230px; overflow:auto; font-size:11.5px; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .lf-live-empty { padding:9px 10px; border:1px dashed var(--lf-b2); border-radius:8px; font-size:12px; color:var(--lf-muted); }
+      .lf-live-heartbeat { color:var(--lf-muted); }
+      .lf-gate-checklist-controls { padding-left:0; list-style:none; display:flex; flex-direction:column; gap:5px; }
+      .lf-gate-check-item { display:flex; align-items:flex-start; gap:7px; cursor:pointer; line-height:1.5; }
+      .lf-gate-check-item input { margin:3px 0 0; accent-color:var(--lf-brand); }
+      .lf-gate-check-text { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+      .lf-gate-rework-history { margin-top:9px; padding:8px 10px; border:1px solid var(--lf-b1); border-radius:9px; background:var(--lf-l2); font-size:12px; }
+      .lf-gate-rework-item + .lf-gate-rework-item { margin-top:6px; padding-top:6px; border-top:1px solid var(--lf-b1); }
+      .lf-gate-rework-item p { margin:2px 0 0; color:var(--lf-muted); overflow-wrap:anywhere; }
+      .lf-mini-tag-skip { opacity:.9; }
+      .lf-mini-tag-condition { max-width:100%; overflow-wrap:anywhere; }
+      .lf-mini-tag-rework { border-radius:999px; }
+      @media (max-width:560px) {
+        .lf-metrics-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+        .lf-run-actions .lf-diagnostics-control { width:100%; }
+        .lf-result-summary-row { flex-direction:column; gap:2px; }
+      }
     `;
     const CSS = CSS_BASE + CSS_LAYOUT + CSS_CHAT;
 
@@ -3507,6 +4234,12 @@ window.__ModuleLoader__.load({
             name: 'conversation.input.left', id: 'loopautogo-chat-launch', order: 30,
             label: () => copy().desk.chatLaunch,
           }, (props) => h(ChatLaunchButton, Object.assign({}, props, {
+            onOpen: () => { try { ctx.layout?.selectPanel?.('loopautogo'); } catch (_) {} },
+          }))));
+          ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+            name: 'conversation.session.header.utilities', id: 'loopautogo-pending-review', order: 25,
+            label: () => copy().desk.pending,
+          }, (props) => h(PendingReviewIndicator, Object.assign({}, props, {
             onOpen: () => { try { ctx.layout?.selectPanel?.('loopautogo'); } catch (_) {} },
           }))));
         } catch (_) {}

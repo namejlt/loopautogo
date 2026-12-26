@@ -1,63 +1,49 @@
-# loopautogo 验证记录
+# dsh-loopautogo 验证记录（0.3.0）
 
-> 版本基线 0.2.1；环境 Windows、DSH Desktop `0.3.0-rc.5`、Node `v26.15.1`、Codex CLI `0.179.0`。
-> 下列结果来自实际命令、工具输出、真实 UI Automation、浏览器 DOM 读值与生成文件；未运行的验证单列。
+> 环境：Windows，DeepSeek Harness `0.3.0-rc.5` Desktop，Node.js、git、Chrome、Codex CLI `0.179.0`。
+> 当前 npm/bundle 包名 `dsh-loopautogo`；产品/工具/入口名 `loopautogo`。以下只记实际执行或实际观察到的内容。
 
-## 1. 自动化
+## 1. 自动化测试
 
 ```powershell
 node scripts/check-syntax.mjs
 node --test --test-reporter=spec test/*.test.js
 ```
 
-- 语法/manifest 全部 OK；测试 **81 / 81 通过、0 fail、0 skip、0 cancelled**，约 13.4–15.6 s。
-- 覆盖：planner/模板/DAG/门禁/自定义模板 CRUD 与持久化；引擎并行上限、自动重试、退回返工、暂停/恢复/取消/恢复、进程树、产物逃逸/脱敏/Git；四 CLI 输出 reducer 与原生入口；Codex argv 回归；HTTP RPC/认证/权限；模型工具无审批能力；市场元数据/索引；默认 workspace 安全。
+- 语法/manifest：`client.js`、`index.js`、`src/**`、`scripts/**`、`src/adapters/**`、locale/package/index 全部 OK。
+- **92 / 92 通过**（0 fail / 0 skip / 0 cancel），用时约 24–28 s。旧 81 项回归全部通过；发布前测试 `published repository index pins current version` 需按两步发布在代码提交后刷新 `index.json`，刷新后为 92/92。
+- 新增 `test/v03-continuity.test.js` 7 项：0.3 设置默认/校验；结构化结果解析；**真实标记 Codex 假入口**自动 `revise` 返工一次、恢复同一 session（断言 resume 参数）、findings 进入上游 prompt、人工 gate 检查清单后端/前端证据；条件路由 + default + skipped + `none_failed_min_one_success` 汇合；Token 预算自动暂停与 resume override + metrics/diagnostics；mock 流式 liveLog/lastActivity/verdict/usage；自定义模板参数单次替换、必填校验、version 递增、冻结快照。
+- 新增 `test/v03-workspace.test.js` 3 项：真实临时 Git 仓库 + 两个并行写脚本节点，各自 worktree 分支、自有文件归属 checkpoint（changedFiles/insertions/deletions）、串行合并、审核前原目录不动、批准后 ff 原分支、删除清理 worktree/branch；同一 tracked 文件并行改写产生 `MERGE_CONFLICT`、失败分支/冲突 checkpoint/诊断保留、原文件不变；非 Git 回退 shared 并记录理由。
+- 新增 `test/v03-rpc.test.js` 1 项：真实 HTTP RPC 的 `state.metrics`、新设置、模板 params/version、缺失变量 `TEMPLATE_VARIABLE_REQUIRED`、实例化 variables、`approveGate checkedItems` 缺失返回 `CHECKLIST_INCOMPLETE`、正确勾选后持久化 gateHistory、`getMetrics`、`diagnostics({runId})`/全局诊断不含 prompt、工具 diagnostics/templates/save_template params 且没有审批 action。
+- 原回归：planner、engine 并发/重试/暂停取消/恢复/Git 脱敏、adapters 解析/原生入口/argv、bridge 来源防护/工具权限、market 元数据。测试使用独立临时目录并 dispose；无残留测试进程。
 
-## 2. 真实 DSH 管理界面
+## 2. 真实 DSH Desktop UI（0.3.0 本地包重装后）
 
-- 最终 bundle 通过 `plugin_manager` 安装并 `application: applied`；`cordis_inspect` 见 `sidebar.panellist` id `loopautogo` order35 active，`main` key `loopautogo`，`conversation.input.left` id `loopautogo-chat-launch` active。
-- 真实窗口实测：左侧栏打开原生管理页；空态、“已保存但未启动的计划”出现并可启动；真实 HTTP 同源 RPC 读写成功；创建弹窗、DAG、节点详情、日志、产物面板正常。
-- 人工 gate：真实 UI 退回必须填意见；空评论显示前端错误，正确退回后节点 Attempt 2 重跑、再次 waiting gate；通过后 `3/3` 成功并生成报告。设置页将并发 2→3→2 保存到 `settings.json` 再恢复；模板库与新建入口可见。
-- 对话按钮：真实点击“生成编排”把当前对话正文预填到管理页弹窗（2026-12-24 的会话实测 6,237 字符、标题、goal、sessionId；工作目录保持显式填写）。模型 `loopautogo` 工具在真实子 Agent 中可直接调用并列出运行/计划/模板/provider。
-- 位图限制：本机 `cua.getScreenshot()` 对 DSH/Chrome 多次返回 `WINDOW_CHANGED`，没有保存 UI 位图，未人工目检像素级对比度/窄屏视觉；功能、控件、状态与读写经 UI Automation 实际观察。
+- `plugin_manager install_bundle` 本地目录结果：`bundle: "dsh-loopautogo"`, `version: "0.3.0"`, `application: "applied"`；profile 依赖 `dsh-loopautogo 0.3.0`；页面模块 id `dsh-loopautogo`、slot 入口仍 `loopautogo`。
+- CUA Accessibility + UI Automation 实际打开页面：
+  - 左侧栏 button `loopautogo` 可用；主页面 Tabs 编排台/运行记录/设置正常渲染。
+  - 运行指标区真实渲染：运行总数、成功/失败/取消、成功率、平均耗时、Token 总量（含输入/输出）、自动返工、自动重试、人工退回、预算暂停。真实 pending mock run `run_my3vik7v_a0865a` 后显示 `Token 总量894 输入714 输出180`、成功率基于 3 成功 1 失败，页面无异常。
+  - 设置页显示新控件：工作区隔离模式（自动 Git worktree/共享）、空闲超时（300s）、自动返工上限（1）、单次运行 Token 上限（0/≥1000）、原执行器/并发/超时/权限等；README 说明默认 1800，旧 profile 中用户已保存的 900 被保留而非静默覆盖。
+  - **研发流程模板库** 真实渲染；点击新建自定义模板后出现模板 ID、名称、描述、**版本 v1 · 模板参数（JSON 数组）**、工作流 JSON、保存/取消；说明 0.3 UI version/params 编辑入口可交互。
+  - 通过模型工具真实创建 mock 自定义工作流到已初始化 Git 的 `D:\code\github\loopautogo-v03-demo`：run `run_my3vik7v_a0865a` 自动以 worktree 模式运行，builder 成功，verdict=`pass`，checkpoint commit=baseline（mock 不写文件），tokens=894，停在 `waiting_approval`。
+  - 真实管理页运行详情显示 **Git worktree 隔离**、集成分支 `loopautogo/8354255700/integration`、工作区路径、`1 个检查点`、Token 合计 894、人工验收卡与 **人工审核检查清单** 的 requireChecklist 复选组（未勾选时按钮存在但前端点击会提示，后端同样拒绝，见自动化）。
+  - `cordis_inspect` Slots 确认 `conversation.session.header.utilities` occupant `loopautogo-pending-review order 25 active:true`；有 pending gate 时渲染 **待审核** 提醒，点击 `ctx.layout.selectPanel('loopautogo')`。`conversation.input.left` 的 `loopautogo-chat-launch` 继续可用。
 
-## 3. 真实 Codex CLI：世界地图示例
+### 位图限制
 
-用户示例：“制作网页，单独一个页面，显示世界地图，直接拉取网络最新数据，要求高质量美观，鼠标可以放大缩小，体验丝滑”。
+- 本会话 CUA `getScreenshot` 报模型/图片捕获限制（`MODEL_DOES_NOT_SUPPORT_IMAGES` / 先前 `WINDOW_CHANGED`），**未获得/提交真实 UI 位图截图**。README 的图片是原创**功能示意图 SVG**（明确标注非界面截图），不是伪造截图：`docs/assets/usage-flow.svg` 与 `docs/assets/worktree-flow.svg`，均通过 XML 解析并随包交付。
+- 实际 UI 证据为 Accessibility 树、RPC/工具真实调用及磁盘 run JSON 对账，未人工目检像素级色彩/窄屏。
 
-- 用已安装 loopautogo 的 `loopautogo action="plan_from_conversation"` 发起，`template=quick`、`provider=codex`、`includeApproval=true`、`start=true`；独立 workspace `D:\code\github\loopautogo-worldmap-demo`。
-- run `run_my1b3pqa_c335d7`：
-  - builder attempt 1：真实 Codex 运行 900,000ms 后被旧默认超时中止（累计 921,453ms）；此前已生成完整源码、测试、截图；
-  - 自动重试 attempt 2：**454,973ms 成功，exitCode=0**；
-  - reporter attempt 1：**165,190ms 成功**；
-  - run 停在真实人工审核卡；真实 DSH UI 点击通过（gateHistory decision=approved）；run **succeeded**，生成 8,869 bytes `FINAL_REPORT.md`，事件 13。
-- 真实产物实测（独立于 Codex 自述）：
-  - 启动 `node server.mjs`，真实 Chrome 打开 `http://127.0.0.1:4173`；
-  - 真实页面“经纬 LIVE · 实时世界图谱”已同步，3/3 实时数据源：Natural Earth 50m **242 个国家和地区**、USGS **246 次地震最大 M 5.4**、Open-Meteo 点击中国返回实况 **2°C 大部晴朗** 等；非静态兜底。
-  - 点击放大按钮，比例读数 1.6×→2.7×。项目自身测试覆盖鼠标锚点缩放、拖拽惯性、双指缩放防误触、图层、390×844 响应式；生成项目的 `npm test` 9/9。
-  - 生成项目的 `.smoke` 截图使用离线夹具矩形轮廓，仅作交互回归，不作为真实外观证据。
-- 该首次运行暴露并推动修复了 3 个真实插件问题（见第 4 节）；旧适配器未把契约文件写进 artifacts，仅收 stdout/stderr 与 final=5 个记录。
+## 3. 真实 Codex CLI 结果与当前外部阻塞
 
-## 4. 真实 Codex 暴露的插件修复（0.2.1）
+- **0.2.1 历史真实成功证据仍有效**：真实 Codex `0.179.0` 经 `loopautogo` 完成“实时世界地图”项目；builder attempt 1 因旧 900s 超时，attempt 2 454,973ms 成功，reporter 165,190ms；真实页面由 Chrome 打开 http://127.0.0.1:4173，观察到 Natural Earth 242 国家/地区、USGS 近24h 246 次最大 M5.4、Open-Meteo 实况与 1.6×→2.7× 缩放；真实 DSH UI 人工通过；修复后第二轮真实 Codex `run_my1cdybc_d91de3` builder/reporter 均 attempt 1 成功，`implementation.md`/`delivery.md` 契约产物落盘且 approval 类 stderr 0。这证明 Codex 适配、workspace-write/never/--add-dir 修复。
+- **0.3 新任务真实 Codex 尝试**：run `run_my3uuc47_458a1f` 用 `plan_from_workflow` 启动，workspaceInfo 实际创建 `mode:"worktree"`，分支与 base commit 正确；但 Codex CLI 首次调用即退出码 1，模型 API 返回
+  `503 Service Unavailable: CC Switch local proxy failed ... no usable account for realm 'cn'`。
+  这是本机第三方 CC Switch 上游账号全部停用/冷却/额度耗尽，查询与 0.3 新代码无关；run 如实 failed 并保留 stderr/diagnostics，无假成功。未请求绕过认证或外部配额。
+- 因而 **0.3 新新增的 CLI `exec resume` 仅在可控假入口与协议测试中验证**；0.2.1 的真实 Codex 调用未带 0.3 resume。OpenCode/Claude/DSH 的 0.3 新 resume 参数按本机 help 核对但未真实续会话补验。
 
-1. **codex exec 非交互审批**：真实 stderr 警告该线程仍请求人工审批，后续 `approval request failed / Rejected` 拒绝命令。修复：Codex argv 加 `--config approval_policy="never"`，保留所选 `-s workspace-write` 等沙箱。
-2. **artifactDir 不在可写沙箱**：builder/reporter 无法写外部 attempt 目录，契约产物缺失。修复：Codex `--add-dir <attemptDir>`；Claude Code/DSH 按各自 help 同步授权该额外目录；OpenCode 不变。
-3. **默认超时过短**：复杂任务首次 >15min 被900s中断并重跑。默认 `nodeTimeoutSec` 提升到 **1800s**，仍可 10–7200 调整。
+## 4. 局限与后续
 
-回归：`test/adapters.test.js` 新用例检查真实 argv 含 `approval_policy="never"`、artifactDir `--add-dir`、sandbox、workspace 与 stdin `-`；全套 81/81。
-
-## 5. 修复后真实 Codex 复验
-
-- run `run_my1cdybc_d91de3`，真实 `codex`，workspace `D:\code\github\loopautogo-codex-contract-check`，任务创建 `HELLO.md` 并写契约报告。
-- builder **attempt 1 成功**，`HELLO.md` 精确为 `hello from real codex`。
-- reporter **attempt 1 成功**；真实 DSH UI 填写验收意见并通过，run `succeeded`，生成 4,056 bytes `FINAL_REPORT.md`。
-- 真实收集 `builder/attempt-1/implementation.md`（1,199 B）、`reporter/attempt-1/delivery.md`（1,359 B）及 stdout/stderr、final report 共 7 个文件。
-- builder/reporter stderr 中 approval 类错误 **0**；仅余 Codex 自身可选 MCP/WebSocket 回退噪声。
-- 当前 DSH 从 GitHub 固定提交安装 `loopautogo@0.2.1`，`application: applied`。
-
-## 6. 未验证范围
-
-- Claude Code、OpenCode、DSH headless 的真实模型生成未执行；它们做了版本/帮助探测、原生入口解析、协议 reducer、假入口/脚本测试；DSH 为插件宿主，Claude/OpenCode 的流式握手、权限交互与认证/额度状态需按项目自行验证。
-- Codex 真实世界地图验收的首次 run 使用修复前0.2.0与旧默认900s，因此其尝试未收集契约文件；0.2.1 的契约收集由独立真实 Codex 小任务复验。
-- 外部 CLI 自带的可选 MCP 配置可能产生 stderr 噪声；安全扫描对契约文件内容不做改写/脱敏。
-- 位图截图限制见第2节；本文件以真实可观察结果为准，不把静态检查或 mock 当作真实模型验收。
+- 不声称已实现全量市面平台能力：本轮落地 P0 与 P1 的核心可测子集（worktree、检查点、流/心跳/空闲超时、resume、结构化评审返工、条件路由、参数化版本模板、强制证据清单、预算/指标/诊断、DSH 头部提醒）；未实现 DSH 内部原生 subagent executor、模型选择器集成、@搜索、知识库、远程 runner/多用户/团队 quota、可视化模板画布/回滚历史。详见 DESIGN 的未执行列表。
+- 真实 CLI 持久化/昂贵模型任务建议在配额可用后补验；0.3 新 UI 的点击级完成（勾选全部清单并提交成功）未在本轮真实 UI 点完，但后端 HTTP RPC 真实测试已覆盖同一路径，且 0.2.1 真实 UI 审批完成过。
+- 源码包/市场索引当前已对齐；发布后需刷新 `index.json` 并固定到 `dsh-loopautogo@0.3.0` 发布提交。

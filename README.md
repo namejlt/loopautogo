@@ -2,222 +2,253 @@
 
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-%5E0.3.0--rc.5-2563eb)](https://github.com/namejlt/loopautogo#dsh-安装与发现)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0d9488.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.3.0-7c3aed)](CHANGELOG.md)
 
-> 在 DeepSeek Harness（DSH）中，把一段需求或当前对话变成可自动运行、可人工审核、可恢复、可交付的多 Agent CLI 研发流程。
+> 把 DeepSeek 对话变成可隔离并行、可人工审核、可自动返工、可恢复的持续研发交付流程。
 
-`loopautogo` 是一个本地 DSH 原生插件（bundle），提供管理页面、对话内发起入口、编排引擎和多 CLI 适配。当前版本 **0.2.1**。
+`loopautogo` 是 DeepSeek Harness（DSH）原生本地 bundle，当前版本 **0.3.0**。
+产品名、工具名与界面入口保持 `loopautogo`；npm 包名遵循 DSH 生态常见的 `dsh-` 前缀，使用
+**`dsh-loopautogo`**（仓库仍为 `namejlt/loopautogo`）。这样在 npm/Git 安装和插件列表中能直接被
+识别为 DSH 插件，又不改变用户已经熟悉的工具与界面名称。
 
-## 核心能力
+## 图片说明
 
-- **从对话窗口直接发起**：输入框工具栏有「生成编排 / Orchestrate」按钮，读取当前对话正文并打开已预填的创建弹窗。
-- **研发流程模板库**：10 个内置模板，覆盖日常交付、缺陷修复、规格驱动开发、只读评审、测试加固、重构、发布和安全审计；支持可复用自定义模板。
-- **多 Agent CLI 真并行**：Claude Code、Codex CLI、OpenCode、DeepSeek Harness headless，以及仅用于验收的本地 `mock`。独立分支并发，受全局/计划两级并发上限约束。
-- **人工审批门禁**：运行在关口真正停止；只有页面用户能通过或退回。支持检查清单、必填审批意见、退回上游重跑与二级重审。
-- **持久化与可恢复**：计划、运行快照、事件、历史尝试和产物索引原子落盘；插件重载后待审核状态保留，运行中节点安全回到队列等待继续。
-- **最终产物**：节点输出、stderr、契约文件、Git diff/status 与最终报告；页面可预览、下载并显示本地路径。
+![loopautogo 使用流程](docs/assets/usage-flow.svg)
+
+> 图 1（功能示意，非界面截图）：对话入口 → 模板/执行器预填 → 隔离工作区并行 → 证据清单审批 →
+> 产物、指标与脱敏诊断。
+
+![loopautogo worktree 隔离与合并](docs/assets/worktree-flow.svg)
+
+> 图 2（功能示意，非界面截图）：Git worktree 隔离写者、串行合并锁、检查点、冲突现场保留以及
+> 审批成功后的原分支快进。
+
+真实运行证据与范围见 [VALIDATION.md](docs/VALIDATION.md)。
+
+## 0.3.0 持续交付能力
+
+### 从对话发起
+
+- DSH 输入工具栏左侧的 **生成编排 / Orchestrate** 按钮读取当前对话已加载的用户/助手**正文**，
+  自动跳转 loopautogo 并预填创建弹窗、简短目标、标题和 `source.sessionId`。
+- 自动排除 reasoning、工具参数、工具结果、runtime-context、时间提示和技能目录。
+- 对话有活动运行待审核时，会话头部还会出现 **待审核** 提醒入口，点击直达管理页。
+- 模型工具 `loopautogo` 同样可以从 `user/message` 与子 Agent 委派任务轮次生成或启动编排。
+
+### 并行隔离、检查点与冲突保留
+
+- 在 Git 仓库且 `workspaceMode:"auto"` 时，每个运行有独立集成分支与 worktree；每个写节点/脚本在
+  自己的 worktree、分支与 cwd 中执行；只读评审复用集成目录。
+- 节点完成在 run 级互斥锁内提交并合并到集成分支（`--no-ff` 保留节点提交）。记录 commit、分支、
+  改动文件、`+insertions/-deletions` 和 checkpoint 事件。
+- 人工审核通过、所有节点成功后，自动将集成提交 **fast-forward 到原分支**；等待审核期间原项目
+  工作区保持不变。原分支脏或不能快进时保留集成分支/worktree 并明确说明。
+- 两个并行写者修改同一文件会得到 `MERGE_CONFLICT`：失败节点的改动保留在私有分支与 worktree，
+  原文件不被覆盖，冲突 checkpoint 与诊断可见。
+- 非 Git 工作区自动回退 `shared` 模式并记录原因，不假装隔离。
+
+### 实时活动、心跳与会话续跑
+
+- Agent/脚本执行期间流式采集 stdout/stderr，尾部实时写入节点 `liveLog`（脱敏后最多 6,000 字符），
+  写到 `logs` 事件与 `node/live` 活动；节点 3 秒心跳写 `heartbeatAt`，事件有 `lastActivityAt`。
+- 空闲超时 `idleTimeoutSec`（默认 300 秒）在长时间无输出时中止节点，区别于总超时
+  `nodeTimeoutSec`（默认 1,800 秒）。
+- 适配器从 Claude Code / Codex / OpenCode / DSH JSON 事件提取 `sessionId`；重试、人工退回和
+  自动返工尝试续用同一 CLI 会话（Codex `exec resume`，Claude/OpenCode/DSH 对应 resume 参数）。
+  session id 只接受安全字符；不合法则回退为新会话。
+
+### 结构化评审与有限自动返工
+
+Agent 节点最终回复可附一个 `loopautogo-result` 代码块：
+
+````markdown
+```loopautogo-result
+{"verdict":"pass","summary":"验收通过","route":["small"],"findings":[{"severity":"high","title":"边界用例缺失","evidence":"tests 未执行该分支","suggestion":"补充回归测试"}],"checks":[{"name":"单元测试","status":"passed","evidence":"9/9"}]}
+```
+````
+
+- `verdict`: `pass` / `revise` / `fail` / `human`；`fail`/`human` 使节点失败并带原因，不伪装成功。
+- 评审节点配置 `feedbackTo`（必须是非人工上游）后，`revise` 在 `autoReworkMax` 上限内自动重置
+  目标及下游，附带 findings/证据进入上游新尝试；达到上限或未配置目标则保留状态并由人工判断。
+- 自动返工计入 `autoReworks`、`autoReworkHistory`，不算人工退回；人工 gate 仍需用户审批。
+- mock 执行器输出结构化 `pass`，无需模型费用即可验证路由、指标和界面。
+
+### 条件路由、分支跳过与汇合
+
+- 工作流 `edges` 支持 `{from,to,when:{route: string|string[]}}` 与 `{from,to,default:true}`；
+  没有 `when`/`default` 的边无条件执行。每个源最多一条 default，default 不能与 when 同时声明。
+- Agent 结果 `route` 命中出边标签才选择该分支；未选中的分支标 `skipped`（不调用执行器）。
+- `joinRule:"all_success"`（默认）要求全部依赖成功；`none_failed_min_one_success` 允许至少一条
+  实际选中的成功分支汇合，忽略被跳过分支，任何失败仍不会放行。
+- 人工关口不能声明条件出边；向后兼容 0.2 的 `dependsOn` 写法（自动补无条件边）。
+
+### 参数化自定义模板与版本
+
+- 设置 → **研发流程模板库** 可新建/编辑/删除自定义模板 JSON，编辑版本号自动递增（新建 v1）。
+- 模板可声明最多 12 个参数：
+
+```json
+[{"key":"audience","label":"目标读者","description":"交付对象","default":"开发者","required":false}]
+```
+
+- 在模板字符串中引用 `{{audience}}`；内建 `{{goal}}`、`{{title}}`、`{{conversation}}` 保留。
+- 生成时通过 UI `variables`、RPC `generatePlan.variables` 或模型工具
+  `plan_from_conversation` 的 `variables` 传值；必需参数缺失返回 `TEMPLATE_VARIABLE_REQUIRED`。
+- 占位符单次替换，输入中的 `{{...}}` 不会被递归展开；未知变量拒绝；模板删除/更新不影响已冻结的
+  plan/run 快照。内置模板只读。上限 50 个自定义模板、单模板 64 KiB，禁止 script 节点。
+
+### 更严格的人工审核证据
+
+- gate 支持 3–5 条 `checklist`（1–300 字符，拒绝重复项）和 `requireChecklist:true`。
+- UI 展示必须逐项勾选的 checkbox，未完成不能通过；后端 `approveGate` 再次验证全部清单，
+  绕过前端返回 `CHECKLIST_INCOMPLETE`。批准记录 `checkedItems` 到 gate 与 `gateHistory`。
+- `requireComment:true` 的关口要求通过/退回均有审批依据；退回目标必须是非人工祖先，重置范围
+  有运行中节点时返回 `NODES_RUNNING`。最终报告包含审核记录、勾选项、自动返工与 checkpoint。
+
+### Token 预算、评审指标与诊断
+
+- 记录每次、每节点、每运行输入/输出/总 Token（供应商 usage 优先，无 usage 时保守估算并标记）。
+- `maxTokensPerRun` 默认 0 不限；达到上限后不再启动自动节点并将运行置 `paused`、
+  `budgetExceeded:true`。用户 `resume` 显式记录 `budgetOverride:true` 后才能继续；人工 gate 仍可打开。
+- `getMetrics`/RPC `getMetrics`/state.metrics 汇总运行总数、成功/失败/取消、成功率、平均耗时、
+  Token、自动重试、人工退回、自动返工、预算暂停。
+- UI 新增 **复制诊断信息**（运行详情与设置），输出脱敏 JSON：版本、traceId、状态、节点摘要、
+  workspace/checkpoint、自动返工、Token；不包含进程环境、完整 prompt 或凭据。
 
 ## 安装与发现
 
-环境：DeepSeek Harness `0.3.0-rc.5`（兼容范围 `^0.3.0-rc.5`）、Node.js 22+。插件无第三方运行时依赖，无构建步骤。
+环境：DeepSeek Harness `0.3.0-rc.5`（`^0.3.0-rc.5`）、Node.js 22+。无第三方运行时依赖、无构建步骤。
 
-### 通过 DSH Discover 安装
+- **包名** `dsh-loopautogo`；**显示名/工具名/页面 key** `loopautogo`。
+- **清单**：`package.json` 的 `dsh.bundle.patch`、`dsh.client`、`engines.dsh`；`cordis.patch.yml`
+  插入 `id: loopautogo`, `name: dsh-loopautogo`。
+- **市场索引**：[index.json](index.json)（DSH Plugin Market format 1，由
+  [build-market-index.mjs](scripts/build-market-index.mjs) 生成），条目 `name:"dsh-loopautogo"`，
+  固定到发布提交；图标、中英描述、版本、分类标签、关键词来自包元数据。
 
-插件同时提供 DSH 原生 bundle 声明与 Plugin Market format-1 索引：
-
-- 清单：[package.json](package.json) 的 `dsh.bundle.patch`、`dsh.client`、`engines.dsh`、关键词与仓库元数据；
-- 市场索引：[index.json](index.json)，由 [build-market-index.mjs](scripts/build-market-index.mjs) 生成；
-- 当前索引版本 `0.2.1`，固定提交以 [index.json](index.json) 的 `versions[0].source.commit` 为准。
-
-在 **插件 / Plugins → 发现 / Discover → 管理索引源** 添加：
+在 DSH **插件/Plugins → 发现/Discover → 管理索引源** 添加：
 
 ```text
 git+https://github.com/namejlt/loopautogo.git
 ```
 
-DSH 读取默认分支根目录的 `index.json`，搜索 `loopautogo` 即可发现并安装。也可把
-`plugin_manager install_bundle` 的 `target` 直接设为索引中的固定 Git 安装目标。
+搜索 `loopautogo` 或 `dsh-loopautogo` 即可找到。也可从本地仓库安装，或调用 `plugin_manager`
+`install_bundle`，`target` 传仓库目录或索引固定 Git 目标。当前安装行显示 `include:loopautogo`，
+包依赖名 `dsh-loopautogo`。
 
-### 从本地目录安装
+数据目录保持 `$DSH_HOME/loopautogo`（产品名）；已存在的 0.2.x 设置与运行自动兼容，新字段采用默认值。
+用户已保存的旧设置不会被静默改写；新安装默认节点超时为 1,800 秒。
 
-在插件管理中选择本目录，或让 DSH 调用 `plugin_manager install_bundle`，`target` 为这个目录的绝对路径。安装后应出现 bundle `loopautogo`、插件行 `include:loopautogo`，并返回 `application: applied`。新开会话后，工具 `loopautogo` 和左侧栏 **loopautogo** 入口可用。
+## 快速使用
 
-## 使用
+1. 在 DSH 对话中讨论需求，点击 **生成编排** 或让 Agent 调用 `loopautogo` 工具。
+2. 在创建弹窗选模板、执行器、项目目录；复杂任务建议真实 CLI + 已有 Git 仓库。
+3. 在编排台观察实时日志/心跳、并行 DAG、worktree/共享标记、Token、指标。
+4. 停在人工 gate 时检查证据，逐项勾选 requireChecklist 清单，写审批依据并通过或退回。
+5. 成功后查看/下载 `FINAL_REPORT.md`、节点契约产物；需要排障时复制脱敏诊断。
 
-### 对话窗口按钮
+### 10 个内置模板
 
-当会话有输入栏时，其工具栏左侧显示 **生成编排 / Orchestrate**。点击后：
+`standard` 标准交付、`quick` 快速执行、`bugfix` 缺陷修复、`feature-spec` 规格驱动特性、
+`review-only` 只读多视角评审、`test-hardening` 测试加固、`refactor` 安全重构、
+`release-ready` 发布就绪、`security-audit` 安全审计、`docs-maintenance` 文档维护。
 
-1. 从当前已加载的 Chat 快照读取用户与助手的正文文本；
-2. 排除 reasoning、工具调用参数、工具结果和运行时内部节点；
-3. 保留最近文本并限制在 30,000 字符内；
-4. 切换到 loopautogo 管理页并打开创建弹窗，预填对话正文、简短目标、标题与 `source.sessionId`；
-5. 你选择模板、执行器和项目工作目录后生成或立即运行。
+模板内置只读/可写角色约定、并行只读评审、前置方案审批和高风险处置审批；高风险/方案 gate
+设置 `requireComment` 与 `requireChecklist`，最终普通验收不强制通过评论。实现、测试、评审节点
+直接依赖前置文档与人工 gate，避免审批后丢失上游方案正文。
 
-也可直接对 Agent 说：
+### 工具动作
 
-> 把刚才讨论的需求做成 loopautogo 编排并开始运行，完成后停在人工验收。
-
-模型调用 `loopautogo` 工具。`plan_from_conversation` 用 `session.readEvents()` 提取人类 `user/message` 与子 Agent 的 `agent-message` 任务轮次，忽略 runtime-context、审批提示、技能目录、时间上下文等；不会自动带入助手回答。
-
-### 模型工具动作
-
-| action | 作用 |
-| --- | --- |
-| `plan_from_conversation` | 从当前会话或显式 `conversation`/`goal` 生成计划；支持 `template`、`provider`、`workspace`、`includeApproval`、`start` |
-| `plan_from_workflow` | 提交自定义 DAG；支持 `workflow`、`workspace`、`start` |
-| `templates` | 查看内置与自定义模板摘要 |
-| `save_template` / `delete_template` | 保存/更新或删除自定义模板（内置不可改） |
-| `start` | 启动已保存但未运行的 `planId` |
-| `status` / `list` | 查看运行节点、门禁、最近事件、产物摘要或列表 |
-| `control` | `pause` / `resume` / `cancel` / `retry` |
-| `artifacts` / `read_artifact` | 列出活动产物或读取文本，返回本地路径 |
-
-工具没有 `approve`/`reject` 动作，模型不能代替用户审批。
-
-### 管理页面
-
-左侧栏 **loopautogo** 打开原生管理页，含 **编排台 / 运行记录 / 设置**：
-
-- **编排台**：任务队列、运行控制、进度、DAG 分层（同层并行）、节点提示词/输出/stderr、事件时间线、产物预览/下载。
-- **人工审批卡**：通过并继续、填写意见退回指定祖先、检查清单与必填审批依据。
-- **已保存但未启动的计划**：可稍后启动或删除。
-- **设置**：执行器、权限模式、并发、超时、重试、自动开始、脚本节点、恢复策略；执行器健康探测；研发流程模板库。
-
-## 研发流程模板
-
-| id | 名称 | 阶段 / 门禁 | 节点 | 门禁 |
-| --- | --- | --- | ---: | ---: |
-| `standard` | 标准交付 | 设计 → 实现 → 并行测试/独立评审 → 汇总 → 人工验收 | 6 | 1 |
-| `quick` | 快速执行 | 实现与验证 → 汇总 → 人工验收 | 3 | 1 |
-| `bugfix` | 缺陷修复 | 复现定位 → **修复方案审批** → 修复 → 并行回归/风险评审 → 验收 | 7 | 2 |
-| `feature-spec` | 规格驱动特性 | 规格 → 架构方案 → **方案审批** → 测试先行实现 → 并行验收测试/规格评审 → 验收 | 8 | 2 |
-| `review-only` | 只读多视角评审 | 并行[正确性、测试充分性、安全与依赖] → 汇总分级 → **处置审批** | 5 | 1 |
-| `test-hardening` | 测试加固 | 缺口分析 → **补测范围审批** → 新增回归 → 并行有效性验证/测试评审 → 验收 | 7 | 2 |
-| `refactor` | 安全重构 | 行为基线与方案 → **方案审批** → 分步重构 → 并行回归/可维护性评审 → 验收 | 7 | 2 |
-| `release-ready` | 发布就绪检查 | 并行[变更审计、构建测试、安全配置] → 发布说明 → **发布审批**（只读） | 5 | 1 |
-| `security-audit` | 安全审计 | 并行[威胁面、代码、依赖/配置] → 风险分级与路线 → **处置审批**（只读） | 5 | 1 |
-| `docs-maintenance` | 文档维护 | 一致性审计 → 更新文档 → 并行准确性/可读性评审 → 汇总 → 文档验收 | 6 | 1 |
-
-- 加粗的高风险/前置方案门禁要求通过时也填写审批依据（`requireComment:true`）；普通最终验收可只选择通过/退回。退回始终必须写意见。
-- 每个 gate 可带最多 12 条 checklist（每条 1–300 字符；拒绝重复、空白或超长项）；它仅提示审核，不会自动判通过。
-- `includeApproval:false` 会移除非必要 gate，并把下游重连到 gate 的上游。
-- 只读模板/分支不得修改源代码、测试、配置或安装依赖；报告写入独立产物目录。
-
-### 自定义模板
-
-- 设置页 **研发流程模板库** 可新建、编辑、删除 JSON 模板。
-- 模型工具 `templates` / `save_template` / `delete_template` 提供同样能力；`plan_from_conversation` 传 `template` 使用保存的模板。
-- 模板骨架可含 `{{goal}}`、`{{title}}`、`{{conversation}}`；实例化时只替换白名单位置，用户输入不会被二次展开。
-- 保存前按统一 `validateWorkflow` 校验 DAG、引用、role、门禁和产物契约；自定义模板不允许 `script` 节点。
-- 持久化在 `$DSH_HOME/loopautogo/templates.json`；最多 50 个，单模板 ≤64 KiB；内置模板只读。
-- 实例化后的计划/运行使用独立快照，修改或删除模板不影响已有计划或等待审核的运行。
+`plan_from_conversation`、`plan_from_workflow`、`templates`、`save_template`、`delete_template`、
+`start`、`status`、`list`、`control`（pause/resume/cancel/retry）、`artifacts`、`read_artifact`、
+`diagnostics`。工具没有任何 approve/reject 动作；人工审批只存在管理界面同源 RPC。
 
 ## 执行器
 
-| provider id | 名称 | 非交互调用要点 | 默认权限模式 |
-| --- | --- | --- | --- |
-| `claude-code` | Claude Code | `-p --input-format stream-json --output-format stream-json --verbose`，stdin JSON 帧；`--add-dir <artifactDir>` | `acceptEdits` |
-| `codex` | Codex CLI | `exec --json -s <mode> --config approval_policy="never" --add-dir <artifactDir> -C <workspace> -`，stdin 提示词 | `workspace-write` |
-| `opencode` | OpenCode | `run --format json --thinking --dir <workspace> -- <prompt>`；`safe` 不传 `--auto` | `safe` |
-| `dsh` | DeepSeek Harness | `--profile headless --json --approval-policy never --add-dir <artifactDir> -`，stdin；无 `--model` 参数 | `workspace-write` |
-| `mock` | 本地模拟 | 进程内确定性替身，不调用模型；仅验收/演示 | — |
-
-- Windows 上 Node 不能直接 spawn `.cmd`：内置解析器从 npm/nvm shim 定位原生入口（`claude.exe`、`opencode.exe`、`node.exe + codex.js`、DSH Electron + CLI JS）。显式配置的可执行文件优先。
-- Codex 以 `--config approval_policy="never"` 避免非交互进程尝试请求人工审批而拒绝命令，同时保留所选 `-s` 沙箱；Codex/Claude/DSH 的 `--add-dir` 只开放本次尝试的产物目录，保证契约文件可写可收集。
-- OpenCode 提示词通过 argv；超过 16,000 字符返回 `PROMPT_TOO_LONG`。其它 CLI 可处理更长 stdin。
-- 凭据不读取、不导出、不写入配置或报告；插件复用已登录 CLI 的环境。`installed/version` 可用不代表已认证或额度充足。目前真实模型端到端证据见 [VALIDATION.md](docs/VALIDATION.md)（Codex）；Claude Code/OpenCode/DSH 实际生成仍需按项目小范围确认。
-
-## 配置默认值与设置
-
-| 设置 | 默认 | 范围/说明 |
+| provider | 调用要点 | 默认权限 |
 | --- | --- | --- |
-| `defaultProvider` | `auto` | `auto` 选第一个启用且可用的真实 CLI；或指定 `mock`/内置 id |
-| `maxParallel` | 2 | 1–8；实际并发 = min(全局, 运行策略) |
-| `nodeTimeoutSec` | 1800 | 10–7200；由宿主 AbortSignal 中止自建进程树 |
-| `maxAttempts` | 2 | 1–5；失败/超时自动重试，人工退回不占此预算 |
-| `autoStartPlans` | true | 模型工具未显式给 `start` 时的默认 |
-| `allowScriptNodes` | **false** | 开启后自定义 DAG 的 `script` 节点可执行命令；脚本节点默认禁止 |
-| `autoResumeInterrupted` | false | false：Host 重启后恢复为暂停；true：自动继续 |
-| `defaultWorkspace` | 空 | 必须为存在的绝对路径；留空时 UI 新建编排要求显式填项目路径，不隐式用 DSH profile cwd |
-| `providers.*` | 各 CLI 启用 | 每项可配 `enabled`、`executable`、`model`、`permission`；保存时校验枚举 |
-| `mockDelayMs` | 120 | 0–10000；仅 mock 延迟 |
+| `claude-code` | `-p --output-format stream-json --verbose --input-format stream-json --permission-mode <mode> --add-dir <artifactDir>`；可 `--resume` | `acceptEdits` |
+| `codex` | `exec --json -s <mode> --config approval_policy="never" --add-dir <artifactDir> --skip-git-repo-check -C <workspace> -`；resume 用 `exec resume` + config 沙箱 | `workspace-write` |
+| `opencode` | `run --format json --thinking --dir <workspace>`，`--` 传 prompt；`--session` 续会话 | `safe` |
+| `dsh` | `--profile headless --json --permission-mode <mode> --approval-policy never --add-dir <artifactDir> -`；`--session-id` | `workspace-write` |
+| `mock` | 进程内确定性，流式输出 + 结构化 pass；不调用模型 | — |
 
-权限模式枚举：Claude Code `acceptEdits|auto|bypassPermissions|manual|dontAsk|plan`；Codex `read-only|workspace-write|danger-full-access`；OpenCode `safe|auto`；DSH `workspace-write|danger-full-access`。`bypassPermissions`、`danger-full-access`、OpenCode `auto` 会放宽本机权限，页面有明示提醒；默认不使用。
+- 权限模式：Claude `acceptEdits|auto|bypassPermissions|manual|dontAsk|plan`；Codex
+  `read-only|workspace-write|danger-full-access`；OpenCode `safe|auto`；DSH `workspace-write|danger-full-access`。
+- Codex 非交互调用显式 `approval_policy="never"` 仍保留所选 `-s` 沙箱；CSwitch/外部代理与模型认证不在插件内。
+- Windows 从 npm/nvm shim 推导原生入口（`.exe`、`node.exe + codex.js`、DSH Electron）；用户显式路径优先。
+  OpenCode prompt 超 16,000 字符报 `PROMPT_TOO_LONG`。
+- 插件不读取/导出凭据，不自动登录；`installed/version` 不代表额度或认证可用。真实模型服务可能返回限流/配额
+  错误（例如上游 503），节点会如实失败并保留 stderr 与诊断。
 
-设置存入 `$DSH_HOME/loopautogo/settings.json`，不重写 profile YAML。
+## 设置
 
-## 数据与产物
+| 设置 | 默认 | 说明 |
+| --- | --- | --- |
+| `defaultProvider` | `auto` | 第一个启用且可用的真实 CLI，或显式 mock/CLI |
+| `maxParallel` | 2 | 1–8；运行实际并发 = min(全局, 计划 policy) |
+| `nodeTimeoutSec` | 1800 | 10–7200；总执行超时，中止自建进程树 |
+| `maxAttempts` | 2 | 1–5；失败/超时自动重试，不占人工退回或自动返工预算 |
+| `workspaceMode` | `auto` | auto：Git 仓库用 worktree；shared：共享目录兼容模式 |
+| `idleTimeoutSec` | 300 | 30–3600；无输出空闲中止；独立于总超时 |
+| `autoReworkMax` | 1 | 0–3；`feedbackTo` 评审节点的自动返工上限 |
+| `maxTokensPerRun` | 0 | 0 不限，或 1000–100000000 Token；超限暂停，resume 记录 override |
+| `autoStartPlans` | true | 工具未显式给 start 时自动运行 |
+| `allowScriptNodes` | false | 全局允许 script 节点（默认禁止）；计划 policy.allowScripts 也需为 true |
+| `autoResumeInterrupted` | false | Host 重启后默认 paused 等待用户；true 自动续跑 |
+| `defaultWorkspace` | 空 | 绝对路径；UI 不自动使用主进程 cwd（例如 DSH profile 目录） |
+| `mockDelayMs` | 120 | 0–10000；mock 延迟仅演示/验收 |
+
+执行器可单独启用、覆盖 native 可执行文件、模型、权限模式；设置保存到 `$DSH_HOME/loopautogo/settings.json`。
+
+## 数据布局
 
 ```text
 $DSH_HOME/loopautogo/
 ├─ settings.json
-├─ templates.json
+├─ templates.json                 # 自定义模板含 version 与 params schema
 ├─ plans/<planId>.json
-├─ runs/<runId>.json
-└─ artifacts/<runId>/
-   ├─ <nodeId>/attempt-<n>/<contract path>
-   ├─ <nodeId>/attempt-<n>/stdout.md       # 限 32 KiB，密钥模式脱敏
-   ├─ <nodeId>/attempt-<n>/stderr.log       # 限 8 KiB
-   ├─ <nodeId>/attempt-<n>/git-status.txt   # Git 仓库有变更时
-   ├─ <nodeId>/attempt-<n>/git-diff.patch   # tracked diff（--binary），脱敏
-   └─ final/FINAL_REPORT.md                 # 成功后生成
+├─ runs/<runId>.json              # 完整 workflow、节点、事件、metrics、diagnostics、checkpoints
+├─ worktrees/                     # Git 隔离分支的集成与节点 worktree（成功后清理）
+└─ artifacts/<runId>/<nodeId>/attempt-N/  # contract 产物、stdout、stderr、Git diff/status
+   └─ final/FINAL_REPORT.md       # 最终交付报告（含审核记录、自动返工、checkpoint 证据）
 ```
 
-- 契约路径仅允许相对路径，拒绝绝对路径、`.`/`..` 和控制字符；收集/读取使用 realpath 前缀校验拒绝符号链接逃逸。单产物页内读取上限 4 MiB。
-- 节点输出/ stderr / Git 产物会按常见 token、PEM、JWT、Authorization、键值密码模式脱敏；**契约产物内容由 CLI 写入，不改写**，不要在提示词或任务中要求输出密钥。
-- Git diff 仅 tracked 相对 HEAD，未跟踪文件只出现在 status；二进制 diff 为 base64，正则不能识别其中编码后的秘密。
-- 每次重试/退回保留旧尝试记录；旧产物 `active:false`，UI 仅显示当前活动版本。
+- `JsonStore` 单独写队列 + 临时文件原子替换；stdout 限 32 KiB、stderr 8 KiB、事件限 1,500；
+  节点与日志会脱敏明显密钥模式；**契约文件由 CLI 写入，不修改其内容**，不要把密钥写进提示词。
+- 产物读取按索引 + realpath 前缀验证；拒绝符号链接逃逸与越界；页面读取上限 4 MiB，更大会给出本地路径。
+- Git diff/status 在节点 worktree 内、提交前捕获，落入节点 attempt 目录；二进制 diff 为 base64。
 
-## 安全与可靠性
+## 安全边界
 
-- **审批仅用户**：`approveGate` / `rejectGate` 只在管理页 HTTP bridge；工具/control 均无审批能力。`requireComment` 在引擎层强制并返回 `APPROVAL_COMMENT_REQUIRED`。退回目标须为非人工祖先；重置范围有 running 节点时返回 `NODES_RUNNING`。
-- **RPC 边界**：同源 JSON `POST /api/loopautogo/rpc`；校验 DSH admission、回环地址、Host/Origin、非 cross-site、`application/json`、`x-loopautogo:1` 与 512 KiB 请求体上限。只接受本地回环；远程 UI 访问返回 403。
-- **调度**：前向图用 Kahn 判环；ready 节点按并发上限启动；确定性节点/脚本与 Agent 共用上限。取消会等待自建进程树关闭（上限 10 秒）；未确认退出时阻止同 run 重试/删除，避免旧进程与产物目录竞争。
-- **超时/取消**：Windows 用 `taskkill.exe /PID <pid> /T /F` 终止整棵自建进程树，失败才兜底；不提前杀根进程以免孤儿。POSIX 用独立进程组 TERM/KILL。
-- **崩溃恢复**：重启时 running 节点回 pending 并追加 `run/recovered`；run 默认转 paused，保留 `waiting_approval` 与 `paused`。`_finalizeRun` 前若全节点成功但缺报告会在恢复时补生成。
-- **CLI 协议**：不把退出码 0 单独当成功；Claude/Codex/OpenCode/DSH reducer 需看到成功终态且非错误，空输出/缺终态/非零退出均失败并保留尾部 stderr。
-- **脚本节点**：必须同时 `allowScriptNodes=true` 且运行策略 `allowScripts=true`；仅用户显式允许的自定义 DAG 脚本可执行；生成模板不含 script。
-
-## 项目结构
-
-```text
-index.js                 DSH Host entry：engine、工具、RPC、生命周期
-client.js               原生 Web Client：React slots、管理页、对话入口、主题/国际化
-src/engine.js            持久化编排引擎与 scheduler
-src/templates.js        10 个内置模板 + gate/角色定义
-src/planner.js          对话提取、DAG 校验、自定义模板实例化、提示词
-src/settings.js         配置默认值、校验、权限枚举
-src/adapters/index.js   CLI 检测、原生入口解析、调用与输出 reducer
-src/adapters/process.js 子进程树、输出限长、取消
-src/tool.js             模型工具（无审批权限）
-src/bridge.js           同源管理 RPC 与认证边界
-src/store.js            原子 JSON 存储
-index.json               DSH Plugin Market format-1 索引（生成物）
-scripts/build-market-index.mjs  索引生成器
-docs/DESIGN.md          当前架构、模块、数据流、接口详细设计
-docs/VALIDATION.md      当前版本自动化/真实 UI/真实 Codex 验证
-docs/PUBLISHING.md      DSH 发现、发布与版本索引流程
-```
+- **审批仅用户**：没有工具 action、没有 control op 能审批；requireComment 与 requireChecklist 由引擎强制。
+- **RPC**：同源 `POST /api/loopautogo/rpc`，DSH admission + 回环 + Host/Origin 同源 + 非 cross-site +
+  `x-loopautogo:1` + 512 KiB 上限；非回环远程访问拒绝。
+- **取消**：自建进程树终止并确认收尾，仍有 controller 时拒绝 retry/delete，防止旧进程写新产物目录。
+- **恢复/删除**：重载保留待审核和暂停状态；成功 run 删除时仅删除其自有 worktree/分支与产物，不删除原项目。
+- **预算 pause 不隐藏人工关口**：预算耗尽仍打开 ready gate；只有继续调度自动节点前才暂停。
 
 ## 开发与验证
 
 ```powershell
 node scripts/check-syntax.mjs
 node --test --test-reporter=spec test/*.test.js
-node scripts/build-market-index.mjs   # 提交代码后刷新索引
+node scripts/build-market-index.mjs     # 代码提交后刷新索引
 ```
 
-当前验证：**81/81** 自动化测试通过；真实 Codex CLI 端到端、真实 DSH 人工审核、实时世界地图数据源与契约产物收集均已实际执行，细节和未验证范围见 [VALIDATION.md](docs/VALIDATION.md)。发布流程见 [PUBLISHING.md](docs/PUBLISHING.md)。
+2026-12-26 0.3 自动化：**92 / 92 通过**（含新增 11 项结构化/路由/worktree/预算/mock 流/RPC/参数化模板测试），
+详见 [VALIDATION.md](docs/VALIDATION.md) 与 [DESIGN.md](docs/DESIGN.md)。
+发布规则见 [PUBLISHING.md](docs/PUBLISHING.md)，变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 已知限制
 
-- 仅本地执行；不提供容器隔离、远程执行器、多用户审批或拖拽式流程设计器。管理页小窗口响应式，但 DSH Desktop 为主要目标。
-- 共享项目目录不回滚；并行写同一目录由用户保证写入范围不相交。内置模板的并行分支为只读评审/验证。
-- 对话按钮统计当前已加载 Chat 窗口内的文本；模型工具自动提取人类/委派任务轮次，不含助手正文。需要助手结论参与时显式传 `conversation`。
-- 同一运行可有多个并行待审 gate；各自独立等待/决策。退回时如重置范围仍有运行中节点需等待其收尾或先暂停。
-- 真实 CLI 认证状态不探测；实际生成只在 Codex 上完整验收，其余真实 CLI 的模型/网络行为需自行在小任务确认。
-- 不使用外部地图、字体或 UI 依赖；管理界面仅使用 DSH 主题 token；位图截图受本机 CUA `WINDOW_CHANGED` 限制时以实际 DOM、磁盘和测试结果验收。
+- 隔离依赖 Git + clean HEAD；非 Git、到冲突或无法快进时明确回退或保留现场，不实现自动冲突解决/强制推送。
+- 并行写节点各自隔离，但合并顺序为完成顺序；存在语义冲突（不同文件但相互依赖）仍由评审/人工发现。
+- 自动返工仅基于结构化 `feedbackTo` 与有限上限；不会代替人工验收，也不会无限循环优化。
+- 未实现多用户/远程执行器/团队配额/知识库/MCP 策略中心/图形化模板画布；当前专注本地持续交付底座。
+- 0.3 实机 UI 与自动化已验证；真实 Codex 0.3 小任务因本机第三方 CC Switch 上游账号全部不可用（503）
+  无法完成模型生成，0.2.1 的真实 Codex 世界地图与契约收集证据仍保留在验证记录；这不是代码回退。
 
-## 许可证
+## License
 
 [MIT](LICENSE)

@@ -114,15 +114,17 @@ export async function resolveProviderForNode(requested, settings, registry) {
   throw new LoopAutoGoError('没有可用的 Agent CLI。请安装并登录 Claude Code、Codex、OpenCode 或 DSH，或在设置中启用/指定可执行文件。', { code: 'NO_PROVIDER' });
 }
 
-export async function runAgentProvider({ provider, prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings, registry }) {
+export async function runAgentProvider({ provider, prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings, registry, onStdout, onStderr, onActivity, onSpawn, resumeSessionId }) {
   if (provider === 'mock') {
-    return runMock({ prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings });
+    try { onSpawn?.({ pid: null }); onActivity?.('mock'); } catch {}
+    return runMock({ prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings, onStdout });
   }
   if (!PROVIDER_IDS.includes(provider)) throw new LoopAutoGoError(`不支持的执行器：${provider}`, { code: 'UNKNOWN_PROVIDER' });
   const config = settings.providers?.[provider] ?? {};
   if (config.enabled === false) throw new LoopAutoGoError(`执行器 ${PROVIDER_LABELS[provider]} 已禁用`, { code: 'PROVIDER_DISABLED' });
   const resolved = resolveProvider(provider, config);
-  const spec = buildInvocation(provider, { resolved, config, prompt, workspace, artifactDir });
+  const safeResume = typeof resumeSessionId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{5,127}$/.test(resumeSessionId) ? resumeSessionId : undefined;
+  const spec = buildInvocation(provider, { resolved, config, prompt, workspace, artifactDir, resumeSessionId: safeResume });
   const started = Date.now();
   const proc = await runProcess({
     ...commandFor(resolved, spec.args),
@@ -130,6 +132,7 @@ export async function runAgentProvider({ provider, prompt, workspace, artifactDi
     env: { ...resolved.envPatch, ...spec.envPatch },
     stdinText: spec.stdinText,
     signal,
+    onStdout, onStderr, onActivity, onSpawn,
   });
   if (signal?.aborted) throw signal.reason ?? abortError();
   const durationMs = Date.now() - started;
@@ -159,6 +162,8 @@ export async function runAgentProvider({ provider, prompt, workspace, artifactDi
     stderr: cleanedStderr,
     usage: parsed.usage ?? null,
     terminal: parsed.terminal,
+    sessionId: parsed.sessionId ?? safeResume ?? null,
+    resumed: Boolean(safeResume),
     durationMs,
   };
 }
@@ -257,7 +262,7 @@ function native(file, baseArgs, source, envPatch = {}) {
   return { file, baseArgs, envPatch, wrapper: false, source, displayPath: file };
 }
 
-function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir }) {
+function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir, resumeSessionId }) {
   const permission = PROVIDER_PERMISSION_OPTIONS[id]?.includes(config.permission)
     ? config.permission
     : PROVIDER_PERMISSION_OPTIONS[id]?.[0];
@@ -267,6 +272,7 @@ function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir 
   if (id === 'claude-code') {
     args = ['-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--permission-mode', permission];
     if (model) args.push('--model', model);
+    if (resumeSessionId) args.push('--resume', resumeSessionId);
     // Contract artifacts live outside the project workspace; grant only that
     // per-attempt directory without changing the configured permission mode.
     args.push('--add-dir', artifactDir);
@@ -275,12 +281,23 @@ function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir 
     // codex exec is non-interactive: without approval_policy=never it tries
     // to ask a human and rejects its own commands. Also add the artifact dir
     // as a writable root so contract files can be collected under sandbox.
-    args = ['exec', '--json', '-s', permission, '--config', 'approval_policy="never"', '--add-dir', artifactDir, '--skip-git-repo-check', '-C', workspace];
-    if (model) args.push('-m', model);
-    args.push('-');
+    if (resumeSessionId) {
+      // `exec resume` has a smaller option set; pass sandbox and the artifact
+      // writable root via config and rely on the process cwd for the workspace.
+      const roots = JSON.stringify([artifactDir.replace(/\\/g, '/')]);
+      args = ['exec', 'resume', '--json', '-c', 'approval_policy="never"', '-c', `sandbox_mode="${permission}"`,
+        '-c', `sandbox_workspace_write.writable_roots=${roots}`, '--skip-git-repo-check'];
+      if (model) args.push('-m', model);
+      args.push(resumeSessionId, '-');
+    } else {
+      args = ['exec', '--json', '-s', permission, '--config', 'approval_policy="never"', '--add-dir', artifactDir, '--skip-git-repo-check', '-C', workspace];
+      if (model) args.push('-m', model);
+      args.push('-');
+    }
     stdinText = prompt;
   } else if (id === 'opencode') {
     args = ['run', '--format', 'json', '--thinking', '--dir', workspace];
+    if (resumeSessionId) args.push('--session', resumeSessionId);
     if (model) args.push('-m', model);
     if (permission === 'auto') args.push('--auto');
     if (prompt.length > MAX_PROMPT_FOR_OPENCODE_ARGV) {
@@ -288,7 +305,9 @@ function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir 
     }
     args.push('--', prompt);
   } else if (id === 'dsh') {
-    args = ['--profile', 'headless', '--json', '--permission-mode', permission, '--approval-policy', 'never', '--add-dir', artifactDir, '-'];
+    args = ['--profile', 'headless', '--json', '--permission-mode', permission, '--approval-policy', 'never', '--add-dir', artifactDir];
+    if (resumeSessionId) args.push('--session-id', resumeSessionId);
+    args.push('-');
     // DSH headless has no --model flag (verified from its help); it uses the
     // selected headless profile's own model route. Do not inject an invalid flag.
     stdinText = prompt;
@@ -330,12 +349,14 @@ function parseClaude(lines) {
   let usage = null;
   let model = '';
   let noise = 0;
+  let sessionId = '';
   for (const line of lines) {
     if (!line.startsWith('{')) { noise += 1; continue; }
     let event;
     try { event = JSON.parse(line); } catch { noise += 1; continue; }
     if (event.type === 'system' && event.subtype === 'init') {
       model = event.model ?? model;
+      if (typeof event.session_id === 'string') sessionId = event.session_id;
     } else if (event.type === 'assistant') {
       const content = event.message?.content ?? event.content;
       const text = contentText(content);
@@ -343,6 +364,7 @@ function parseClaude(lines) {
       model = event.message?.model ?? model;
     } else if (event.type === 'result') {
       terminal = true;
+      if (typeof event.session_id === 'string') sessionId = event.session_id;
       isError = event.is_error === true || event.subtype === 'error';
       finalText = contentText(event.result ?? event.text ?? event.message?.content) || finalText;
       if (isError) error = finalText || event.subtype || 'Claude Code 返回了错误终态';
@@ -354,7 +376,7 @@ function parseClaude(lines) {
   const text = stripAnsi(finalText || assistantText).trim();
   const ok = terminal && !isError && Boolean(text);
   if (!error && terminal && !text) error = 'Claude Code 返回了空的最终结果';
-  return { ok, text, error, terminal, usage, model, noise };
+  return { ok, text, error, terminal, usage, model, noise, ...(sessionId ? { sessionId } : {}) };
 }
 
 function parseCodex(lines) {
@@ -365,6 +387,7 @@ function parseCodex(lines) {
   let usage = null;
   let model = '';
   let noise = 0;
+  let sessionId = '';
   for (const line of lines) {
     if (!line.startsWith('{')) { noise += 1; continue; }
     let event;
@@ -388,10 +411,12 @@ function parseCodex(lines) {
       }
     } else if (event.type === 'thread.started') {
       model = event.model ?? model;
+      if (typeof event.thread_id === 'string') sessionId = event.thread_id;
+      else if (typeof event.threadId === 'string') sessionId = event.threadId;
     }
   }
   text = stripAnsi(text).trim();
-  return { ok: terminal && !isError && Boolean(text), text, error, terminal, usage, model, noise };
+  return { ok: terminal && !isError && Boolean(text), text, error, terminal, usage, model, noise, ...(sessionId ? { sessionId } : {}) };
 }
 
 function parseOpencode(lines) {
@@ -402,6 +427,7 @@ function parseOpencode(lines) {
   let usage = null;
   let reason = '';
   let noise = 0;
+  let sessionId = '';
   for (const line of lines) {
     if (!line.startsWith('{')) {
       // OpenCode may print an ASCII banner before JSON; it is noise, not output.
@@ -410,6 +436,8 @@ function parseOpencode(lines) {
     }
     let event;
     try { event = JSON.parse(line); } catch { noise += 1; continue; }
+    const maybeSession = event.sessionID ?? event.session_id ?? event.session?.id ?? event.data?.sessionID ?? event.data?.session_id;
+    if (typeof maybeSession === 'string' && maybeSession) sessionId = maybeSession;
     const type = event.type ?? event.part?.type ?? '';
     if (type === 'error') {
       isError = true;
@@ -418,6 +446,7 @@ function parseOpencode(lines) {
     }
     const part = event.part ?? event.data?.part ?? (event.type ? null : event);
     if (!part || typeof part !== 'object') continue;
+    if (typeof part.sessionID === 'string' && part.sessionID) sessionId = part.sessionID;
     if ((type === 'text' || part.type === 'text') && typeof part.text === 'string') {
       text = part.text;
     }
@@ -429,7 +458,7 @@ function parseOpencode(lines) {
   }
   text = stripAnsi(text).trim();
   if (isError && !error) error = 'OpenCode returned an error event';
-  return { ok: terminal && !isError && Boolean(text), text, error, terminal, usage, reason, noise };
+  return { ok: terminal && !isError && Boolean(text), text, error, terminal, usage, reason, noise, ...(sessionId ? { sessionId } : {}) };
 }
 
 function parseDsh(lines) {
@@ -441,6 +470,7 @@ function parseDsh(lines) {
   let usage = null;
   let model = '';
   let noise = 0;
+  let sessionId = '';
   for (const line of lines) {
     if (!line.startsWith('{')) { noise += 1; continue; }
     let event;
@@ -463,10 +493,12 @@ function parseDsh(lines) {
       usage = event.usage ?? event.data?.usage ?? usage;
     } else if (event.type === 'session') {
       model = event.model ?? model;
+      const id = event.sessionId ?? event.session_id ?? event.id ?? event.data?.sessionId ?? event.data?.id;
+      if (typeof id === 'string') sessionId = id;
     }
   }
   const text = stripAnsi(finalText || fallbackText).trim();
-  return { ok: terminal && !isError && Boolean(text), text, error, terminal, usage, model, noise };
+  return { ok: terminal && !isError && Boolean(text), text, error, terminal, usage, model, noise, ...(sessionId ? { sessionId } : {}) };
 }
 
 function contentText(value) {
