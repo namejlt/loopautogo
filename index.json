@@ -35,14 +35,14 @@
   },
   "plugins": [
     {
-      "name": "loopautogo",
+      "name": "dsh-loopautogo",
       "title": {
         "en": "loopautogo",
         "zh": "loopautogo"
       },
       "description": {
-        "en": "Turn a conversation into a multi-agent workflow that runs Claude Code, Codex, OpenCode and other CLIs in parallel, pauses at human approval gates for pass or rework, and collects final artifacts. Includes a management page for executors, concurrency, timeouts, retries and review policy.",
-        "zh": "从对话生成多 Agent 编排任务，自动并行运行 Claude Code、Codex、OpenCode 等 CLI，在人工审核关口停下等待通过或退回返工，并收集最终产物。内嵌管理界面，可配置执行器、并发、超时、重试与审核流程。"
+        "en": "Launch multi-agent R&D orchestration from a DeepSeek conversation: ten built-in workflows and parameterized custom templates, Git worktree isolation for parallel writers with checkpoints and safe merges, live logs and heartbeats, structured automatic review rework, conditional routing, human approval evidence checklists, token budgets and diagnostics.",
+        "zh": "从 DeepSeek 对话直接发起多 Agent 研发编排：10 个内置流程与参数化自定义模板，Git worktree 隔离并行写者、检查点和安全合并，实时日志与心跳，结构化自动评审返工，条件路由，人工审核证据清单，Token 预算和诊断，可配置执行器与采集最终产物。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNMTggMThjLTIuMi00LjQtNC41LTYuNi03LjQtNi42YTUuMSA1LjEgMCAwIDAgMCAxMC4yYzIuOSAwIDUuMi0yLjIgNy40LTYuNlptMCAwYzIuMiA0LjQgNC41IDYuNiA3LjQgNi42YTUuMSA1LjEgMCAwIDAgMC0xMC4yYy0yLjkgMC01LjIgMi4yLTcuNCA2LjZaIiBzdHJva2U9IiMyNTYzRUIiIHN0cm9rZS13aWR0aD0iMi42IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iMTgiIGN5PSIxOCIgcj0iMy40IiBmaWxsPSIjRjU5RTBCIi8+CiAgPGNpcmNsZSBjeD0iNy41IiBjeT0iMTgiIHI9IjIuMSIgZmlsbD0iIzBEOTQ4OCIvPgogIDxjaXJjbGUgY3g9IjI4LjUiIGN5PSIxOCIgcj0iMi4xIiBmaWxsPSIjN0MzQUVEIi8+Cjwvc3ZnPgo=",
       "author": "namejlt",
@@ -57,6 +57,7 @@
           "dsh",
           "dsh-plugin",
           "dsh-bundle",
+          "dsh-loopautogo",
           "loopautogo",
           "agent-orchestration",
           "multi-agent",
@@ -74,12 +75,12 @@
       },
       "versions": [
         {
-          "version": "0.2.1",
-          "publishTimestamp": 1798105994,
+          "version": "0.3.0",
+          "publishTimestamp": 1798256706,
           "source": {
             "type": "git",
             "url": "https://github.com/namejlt/loopautogo",
-            "commit": "3cb4f021b6afe5dfd33fc86c269f0f096612a6db"
+            "commit": "bf1ef8ae4621766c5e1b3808baf50e6310e253be"
           },
           "engines": {
             "dsh": "^0.3.0-rc.5"
