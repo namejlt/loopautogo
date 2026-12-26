@@ -26,7 +26,8 @@ node --test --test-reporter=spec test/*.test.js
   - 设置页显示新控件：工作区隔离模式（自动 Git worktree/共享）、空闲超时（300s）、自动返工上限（1）、单次运行 Token 上限（0/≥1000）、原执行器/并发/超时/权限等；README 说明默认 1800，旧 profile 中用户已保存的 900 被保留而非静默覆盖。
   - **研发流程模板库** 真实渲染；点击新建自定义模板后出现模板 ID、名称、描述、**版本 v1 · 模板参数（JSON 数组）**、工作流 JSON、保存/取消；说明 0.3 UI version/params 编辑入口可交互。
   - 通过模型工具真实创建 mock 自定义工作流到已初始化 Git 的 `D:\code\github\loopautogo-v03-demo`：run `run_my3vik7v_a0865a` 自动以 worktree 模式运行，builder 成功，verdict=`pass`，checkpoint commit=baseline（mock 不写文件），tokens=894，停在 `waiting_approval`。
-  - 真实管理页运行详情显示 **Git worktree 隔离**、集成分支 `loopautogo/8354255700/integration`、工作区路径、`1 个检查点`、Token 合计 894、人工验收卡与 **人工审核检查清单** 的 requireChecklist 复选组（未勾选时按钮存在但前端点击会提示，后端同样拒绝，见自动化）。
+  - 真实管理页运行详情显示 **Git worktree 隔离**、集成分支、工作区路径、`1 个检查点`、Token 合计 894、人工验收卡与 **人工审核检查清单** 的 requireChecklist 复选组。
+  - **真实 UI 完成点击级审批**：先点“通过并继续”，页面提示“请逐项确认检查清单。”并保持待审；逐个勾选 3 个 checkbox 后显示“已确认 3 / 3 项”；再次点击通过，run `run_my3vik7v_a0865a` 从 waiting_approval → **succeeded**（2/2），页面出现 toast、FINAL_REPORT.md 与预览/下载按钮，`workspaceInfo.finalized.merged=true`。磁盘 gateHistory 含 decision=approved 与 checkedItems 三项，最终报告 2,912 bytes 含“工作区隔离：Git worktree”、Token 894 与已确认清单三项。人工关口未被自动跳过。
   - `cordis_inspect` Slots 确认 `conversation.session.header.utilities` occupant `loopautogo-pending-review order 25 active:true`；有 pending gate 时渲染 **待审核** 提醒，点击 `ctx.layout.selectPanel('loopautogo')`。`conversation.input.left` 的 `loopautogo-chat-launch` 继续可用。
 
 ### 位图限制
@@ -45,5 +46,5 @@ node --test --test-reporter=spec test/*.test.js
 ## 4. 局限与后续
 
 - 不声称已实现全量市面平台能力：本轮落地 P0 与 P1 的核心可测子集（worktree、检查点、流/心跳/空闲超时、resume、结构化评审返工、条件路由、参数化版本模板、强制证据清单、预算/指标/诊断、DSH 头部提醒）；未实现 DSH 内部原生 subagent executor、模型选择器集成、@搜索、知识库、远程 runner/多用户/团队 quota、可视化模板画布/回滚历史。详见 DESIGN 的未执行列表。
-- 真实 CLI 持久化/昂贵模型任务建议在配额可用后补验；0.3 新 UI 的点击级完成（勾选全部清单并提交成功）未在本轮真实 UI 点完，但后端 HTTP RPC 真实测试已覆盖同一路径，且 0.2.1 真实 UI 审批完成过。
-- 源码包/市场索引当前已对齐；发布后需刷新 `index.json` 并固定到 `dsh-loopautogo@0.3.0` 发布提交。
+- 真实 CLI 持久化/昂贵模型任务建议在配额可用后补验。
+- 源码包/市场索引已对齐并固定到 `dsh-loopautogo@0.3.0` 发布提交；远端固定提交重装 `application: applied`。
