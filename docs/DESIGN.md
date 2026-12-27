@@ -63,7 +63,7 @@ Edge = {from,to, when?:{route:string|string[]}, default?:true} // 最多一条 d
 
 `dependsOn` 由 `validateWorkflow` 与显式 edges 规范化；无条件边由 `(from,to)` 唯一；同一 pair 的完全一致重复静默去重，条件冲突拒绝。前向边必须 DAG（Kahn）；`rejectTo/feedbackTo` 是显式返工引用不参与判环，仅可指非人工祖先。每节点最多 16 产物，路径必须安全相对 POSIX 路径；未知引用/自依赖/非法 ID/非法枚举拒绝。旧工作流无 `when/default` 完全兼容。
 
-策略 `policy`：`maxParallel 1..8`、`nodeTimeoutSec 10..7200`、`maxAttempts 1..5`、`allowScripts`、`workspaceMode auto|shared`、`idleTimeoutSec 30..3600`、`autoReworkMax 0..3`、`maxTokensPerRun 0|1000..100000000`、`joinRule:'all_success'|'none_failed_min_one_success'`。`maxParallel` 是所有独立 run 共享的硬上限；实际并行不超过 `min(全局, 本 run policy)`。调度器只保证硬上限，**不提供**跨 run 轮转公平或饥饿上界；cap=1 时先启动的长 run 可以连续使用其 ready 节点，后启动的 run 可能等待。
+策略 `policy`：`maxParallel 1..8`、`nodeTimeoutSec 10..7200`、`maxAttempts 1..5`、`allowScripts`、`workspaceMode auto|shared`、`idleTimeoutSec 30..3600`、`autoReworkMax 0..3`、`maxTokensPerRun 0|1000..100000000`、`joinRule:'all_success'|'none_failed_min_one_success'`。`maxParallel` 是所有独立 run 共享的硬上限；实际并行不超过 `min(全局, 本 run policy)`。同一进程内 `_schedulerWaiters` 按观察到合格的顺序排 FIFO：旧 waiter 保持顺序，新到达排尾，获授权后仍合格则重新排尾；因此旧 waiter 持续合格时不会被持续新到达反复插队。单就绪 run 可用满本地 headroom。公平以名额持续释放且运行最终收尾为前提，不是抢占、墙钟延迟上界、持久租约或跨主机公平。
 
 ### 模板与参数
 
@@ -73,7 +73,7 @@ Edge = {from,to, when?:{route:string|string[]}, default?:true} // 最多一条 d
 
 ## 4. 调度、条件路由、重试与恢复
 
-- `_tick(runId)` 串行化，重入标 `_tickAgain`；run 非 terminal/非 paused 且没有待生效取消时执行：统计跨 run 的全局 running 数，按本 run ready 顺序启动节点直到本地或全局 cap，per-run policy 同时在 `_startNode` 强制执行；不维护公平游标。
+- `_tick(runId)` 串行化，重入标 `_tickAgain`；run 非 terminal/非 paused 且没有待生效取消时，先处理本 run 的条件路由、人工 gate 与预算暂停。预算允许时调用同步 `_drainGlobalSlots`：`collectEligible()` 重算跨 run 全局 running，筛选非终态、非暂停、无待生效取消、未超预算且有本地 headroom 的 run，解析条件路由/打开 gate（其它 run 新开的 gate 排入各自 `_tick` 以持久化），各取首 ready 自动节点；`syncWaiters` 保留仍在队列且合格的 waiter 相对顺序，再按 `runs` Map 顺序把新合格 run 排尾（名额已满也记录到达顺序）。drain 每轮取队首一个，`_startNode` 后若其仍合格会在下轮重新排到现有 waiter 之后；随后再次 collect/sync 直至全局 cap 满。`_schedulerWaiters` 仅在本进程内存中，单候选时可连续获得本地名额。该循环全同步，因此并发 tick 不能在同一 JS turn 内重复占用同一名额。
   1. `_resolveConditional` 在源节点状态终态后传播 `skipped`：边对 source.route 活跃判定为 when 命中或无 when 无条件；default 在无任何条件命中时活跃；对每个 pending 节点检查入边，all_success 需要所有源 succeeded/活跃，任一确为未选或 skipped 则跳；`none_failed_min_one_success` 仅在至少一条实际活跃入边来源 succeeded，且不存在 failed/cancelled 时允许部分成功，否则未选也跳过。skip 写 history/事件。
   2. 找 ready pending 节点；人工 gate ready 则 `_openGate`（attempt+1、waiting_approval、gate pending、事件）。
   3. 自动节点按 cap 启动；**预算**只在 auto ready 且无 in-flight 时把 run 停到 `paused`（`budgetExceeded=true`），不会把已到 ready 的人工 gate 隐藏；`resume` 若预算超限写 `budgetOverride=true` 后继续。
@@ -123,4 +123,4 @@ Page state 轮询、创建弹窗、SettingsPanel、TemplateManager（version/par
 
 ## 10. 验证
 
-`node --test --test-reporter=spec test/*.test.js`：当前实测 **116 项全部通过**（运行器包含顶层测试与 `adapters` 动态子测试）；其中 `test/v04-hardening.test.js` 含 24 个顶层生产加固用例（真实标记 CLI 假入口失败/usage/continue、全局并发硬上限、人工/自动返工忙态失败关闭与独立写者保留、同文件下游 reset、取消与退回/自动返工并发、审批/驳回双裁决、只读独立 clone/snapshot 污染与 ref/HEAD 越权、删除成功私有工作区失败可重试、报告表列、原子锁耗尽、同 provider session）。证据、限制见 [VALIDATION.md](VALIDATION.md) 与 [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md)。`market-publish.test.js` 在发布索引刷新前旧版本会失败，提交代码后 `node scripts/build-market-index.mjs` 再提交 index.json 即对齐。
+`node --test --test-reporter=spec test/*.test.js`：当前实测 **118 项全部通过**（运行器包含顶层测试与 `adapters` 动态子测试）；其中 `test/v04-hardening.test.js` 含 26 个顶层生产加固用例（真实标记 CLI 假入口失败/usage/continue、全局并发硬上限与 FIFO/新到达防插队授权顺序、人工/自动返工忙态失败关闭与独立写者保留、同文件下游 reset、取消与退回/自动返工并发、审批/驳回双裁决、只读独立 clone/snapshot 污染与 ref/HEAD 越权、删除成功私有工作区失败可重试、报告表列、原子锁耗尽、同 provider session）。`node scripts/real-codex-acceptance.mjs` 是显式按需的真实本机 Codex 验收，不属于自动测试；其中的关口审批由脚本自动调用 `approveGate`，不是真人参与证据。证据、限制见 [VALIDATION.md](VALIDATION.md) 与 [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md)。`market-publish.test.js` 在发布索引刷新前旧版本会失败，提交代码后 `node scripts/build-market-index.mjs` 再提交 index.json 即对齐。

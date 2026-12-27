@@ -11,14 +11,16 @@ node scripts/check-syntax.mjs
 node --test --test-reporter=spec test/*.test.js
 ```
 
-- **116 / 116 通过**（0 fail / 0 skip / 0 cancel，约 106 秒，105920.65 ms，2026-12-26 实测）。运行器计数包含
-  `adapters` 的动态子测试；`test/v04-hardening.test.js` 含 **24 个顶层**生产加固用例。
+- **118 / 118 通过**（0 fail / 0 skip / 0 cancel，65,551.77 ms，2026-12-27 最终实测）。运行器计数包含
+  `adapters` 的动态子测试；`test/v04-hardening.test.js` 含 **26 个顶层**生产加固用例。
 - 生产加固覆盖：真实标记的 Codex 假入口参数只拼一次、OpenCode 多步 usage 累加、失败 CLI 的 usage
-  计费与预算门槛、跨 run 的 `maxParallel` 硬上限、条件分支重试清理、同一文件的人工/自动返工下游
+  计费与预算门槛、跨 run 的 `maxParallel` 硬上限、进程内 FIFO 轮转及新到达防插队、条件分支重试清理、同一文件的人工/自动返工下游
   reset、人工退回与自动返工的取消竞态、独立写者保留、同名文件并行写冲突保留、共享非 Git 快照的
   干净读取/写入失败关闭、只读 Git 独立 clone 与原仓库 ref 边界、删除成功未合并运行、删除失败可重试、
   报告表头列数、原子写重试耗尽保护、provider session 绑定。
 - 复核驱动的新增回归（均在本轮实际通过）：
+  - `round-robin scheduling gives a waiting run the next released global slot`（cap=1，A(a1,a2,a3) 先启动、B(b1) 后启动，实际启动顺序 `a1,b1,a2,a3`）；
+  - `newly arriving runs queue behind an older waiter and cannot starve it`（cap=1；A/D 已在旧 waiter 队列，B 释放名额时 A 获 `a1`；随后 `d1/e1/f1` 每次完成都追加新 run，实际顺序 `a1,d1,e1,f1,a2`，新 run 均在尾部、不能反复插队）；
   - `manual rewind resets a downstream writer that edited the same file and reruns it cleanly`；
   - `automatic revise rewinds a same-file dependency chain without replaying the stale downstream commit`；
   - `cancel queued during a manual gate rewind leaves the run cancelled and starts no new node`；
@@ -47,18 +49,44 @@ node --test --test-reporter=spec test/*.test.js
 - 首次启动 UI 曾因旧探针临时工作目录已被清理而返回 `HTTP 400 · 工作目录不存在`；重建临时 fixture 后
   重试成功。该错误是探针夹具问题，不是运行引擎失败；真实运行从创建到成功有事件与落盘证据。
 
-## 3. 真实模型与外部限制
+## 3. 真实模型验收（本机 Codex）
 
-- 0.3.1 的真实 DSH UI 证据使用确定性 mock 执行器，验证的是 UI/插件入口、运行状态、只读副本与交付
-  状态链路，不代表真实模型输出质量。
-- 本机 Codex CLI 的新任务仍受第三方 CC Switch 上游无可用账号（`503 Service Unavailable`）阻塞；
-  0.2.1 留下的真实 Codex 成功记录不证明 0.3.1 新 resume 参数已由真实模型调用。真实 CLI 的昂贵/持久
-  任务应在配额可用后补验；0.3.1 的 Codex/OpenCode 参数与 usage 行为由受控假入口和协议测试覆盖。
+- 2026-12-27 本机 `codex-cli 0.179.0` 已可用，执行显式按需的 `node scripts/real-codex-acceptance.mjs`
+  （不纳入 `npm test`，不自动启用其它 provider）。脚本新建全新临时 Git 仓库与隔离数据目录，用真实
+  `codex` provider 跑写入节点、只读验收节点，并经过引擎 `human_gate` 类型的审批 API 路径；该类型是引擎结构，
+  不等于真人参与。无 mock 模型节点、无真实用户仓库。
+  审批由脚本轮询到 `waiting_approval` 后自动调用 `engine.approveGate`；脚本没有等待真人输入的路径，
+  本次**没有真人输入**。
+- 用当前脚本版本取得的最终干净运行结束码 0：`run_my586g8l_331412` / `plan_my586g8j_5666df`，脚本墙钟
+  209,718 ms（持久 run 的 endedAt−startedAt 为 209,694 ms）。`builder` 为真实 Codex 在私有 worktree 中
+  创建并提交 `CODEX_ACCEPTANCE.md`：`pass`、attempt 1、123,663 ms、usage 71,337 input / 3,153 output
+  （其中 57,472 cached、1,011 reasoning）；`reviewer` 为另一真实 Codex 调用，在独立只读 clone 中读取上游
+  产物并写 `review.md`：`pass`、attempt 1、85,131 ms、usage 154,301 input / 7,065 output（其中 135,616
+  cached、2,781 reasoning）。两次调用合计上报 225,638 input / 10,218 output，归一化 run metrics 总计
+  235,856 tokens、estimated=0、reported=2，均进 run，既非估算也未重复计费。
+- 脚本自动调用 `engine.approveGate` 通过关口后，`status=succeeded`、`workspaceMode=worktree`、`finalized.merged=true`、集成提交
+  `e1952b98b5e080be4ddb90e637b0d10ac3c94501`；`builder`、`reviewer`、`approval` 均 attempt 1，诊断 0 条，
+  53 个事件。临时仓库 `git status --porcelain` 为空，HEAD 即上述集成提交；回读
+  `HEAD:CODEX_ACCEPTANCE.md` 内容为 `verified by real local Codex`（文件为 Windows CRLF，比较前规范行尾）。
+  当前有效契约产物含
+  `builder/attempt-1/implementation.md`、`reviewer/attempt-1/review.md`，并生成 `final/FINAL_REPORT.md`。
+- 取证：真实 Codex 进程输出、临时数据区持久 run JSON、`git` 回读与脚本结构化摘要一致。该 run 的
+  `nodes.approval.gate.comment` 与 `gateHistory[0].comment` 均实读为“真实 Codex 实现及只读验收均已通过；
+  脚本自动调用 approveGate（非真人）”，`gateTitle` 为“引擎关口（脚本自动审批）”。
+- **审批来源边界**：本次是真实模型 + 脚本自动审批的 API smoke，不是“真人批准/真人闭环”。引擎在
+  `approveGate` 路径固定写 `gate.decidedBy:'user'`（以及 gate/history 记录），没有、也不验证真人主体；
+  该字符串不能作为真人参与证据；本次 comment 已明确标为非真人，也不应被引用成人工批准记录。流程验证
+  证明 `waiting_approval` 能阻止后续节点、审批 API 能推进并快进合并，不证明独立人工验收。带真人来源的
+  审批应由实际操作者或后续外部身份系统提供。
+- **范围**：以上只证明本机、单用户、单任务、单次 attempt 的 Codex 真实调用与闭环；不证明其它模型、
+  长上下文、并行高负载、成本上界或通用输出质量。真实 DSH UI 的 4/4 证据仍是确定性 mock，二者不可混称。
 
 ## 4. 生产边界
 
-- `maxParallel` 是全局硬上限，不提供跨 run 的 round-robin 公平或饥饿上界；长 run 的 ready 节点可以
-  先占满刚释放的名额。自动化测试只证明硬上限与并发结果，不证明公平性。
+- `maxParallel` 是全局硬上限，中央同步 drain 维护进程内 `_schedulerWaiters` FIFO：旧且持续合格的 waiter
+  保持顺序、新到达和获授权后仍合格者排尾。回归证明 cap=1 时 A 的旧 waiter 可在连续新到达下仍获得
+  `a2`、不被插队；以名额持续释放且运行最终收尾为前提，不证明抢占、优先级、墙钟等待上界或跨主机公平，
+  队列不跨重启持久化。
 - Git 只读节点使用独立一次性本地 clone（独立 refs/对象库/无源 remote），可以检测 clone 内工作树、
   HEAD/提交与 refs 的普通写入；它不是操作系统安全沙箱，恶意脚本仍可能直接访问并改写同用户可写的
   源仓库或凭据。非 Git 快照的清单校验基于路径/类型/大小/mtime，不是内容密码学证明。

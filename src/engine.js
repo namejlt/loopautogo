@@ -52,6 +52,7 @@ export class OrchestratorEngine {
     this._tickAgain = new Set();
     this._gateQueues = new Map();
     this._cancelRequested = new Set();
+    this._schedulerWaiters = [];
     this._recoverAuto = [];
     this.disposed = false;
     this.ready = this._init().then(() => {
@@ -750,13 +751,7 @@ export class OrchestratorEngine {
         // if the approved gate unlocks more automatic work, that is paused.
         const autoReady = ready.filter((def) => def.type !== 'human_gate'
           && run.nodes[def.id]?.status === 'pending');
-        let active = Object.values(run.nodes).filter((node) => node.status === 'running').length;
-        const globalCap = Math.max(1, Number(this.settings.maxParallel) || 2);
-        const localCap = Math.max(1, Math.min(globalCap, Number(run.policy?.maxParallel) || globalCap));
-        let globalActive = 0;
-        for (const other of this.runs.values()) {
-          globalActive += Object.values(other.nodes ?? {}).filter((node) => node.status === 'running').length;
-        }
+        const active = Object.values(run.nodes).filter((node) => node.status === 'running').length;
         if (budgetStopped && active === 0 && autoReady.length > 0) {
           const at = this.now();
           run.status = 'paused';
@@ -768,12 +763,10 @@ export class OrchestratorEngine {
           await this._persistRun(run);
           return;
         }
-        for (const def of autoReady) {
-          if (active >= localCap || globalActive >= globalCap || budgetStopped) break;
-          this._startNode(run, def);
-          active += 1;
-          globalActive += 1;
-        }
+        // One central synchronous drain chooses the next eligible run after
+        // the last run that received a slot. Per-run ticks must not reserve a
+        // newly released slot for themselves before a waiting run is offered it.
+        this._drainGlobalSlots();
       }
       await this._refreshStatus(run);
       await this._persistRun(run);
@@ -794,6 +787,97 @@ export class OrchestratorEngine {
     } finally {
       this._ticking.delete(runId);
       if (this._tickAgain.delete(runId) && !this.disposed) queueMicrotask(() => this._tick(runId));
+    }
+  }
+
+  /**
+   * Fill released global slots from a first-come, first-served queue of runs
+   * with ready automatic work. A run joins the tail when first observed as
+   * eligible and leaves when granted one slot; if it is still eligible after
+   * that grant it rejoins the tail, so older zero-grant waiters go first.
+   * New arrivals join behind already queued runs and cannot bypass them.
+   * The queue is process-local and is rebuilt by dropping runs that pause,
+   * finish, exceed their budget or lose local headroom. Selection and launch
+   * are synchronous, so concurrent ticks cannot overwrite one another's grant.
+   * A lone eligible run may use all remaining slots up to its local cap.
+   */
+  _drainGlobalSlots() {
+    if (this.disposed) return;
+    const globalCap = Math.max(1, Number(this.settings.maxParallel) || 2);
+    let globalActive = 0;
+    for (const run of this.runs.values()) {
+      globalActive += Object.values(run.nodes ?? {}).filter((node) => node.status === 'running').length;
+    }
+    const gateRuns = new Set();
+    const collectEligible = () => {
+      const eligible = new Map();
+      for (const run of this.runs.values()) {
+        if (TERMINAL.has(run.status) || run.status === 'paused' || this._cancelRequested.has(run.id)) continue;
+        const maxTokens = Number(run.policy?.maxTokensPerRun ?? this.settings.maxTokensPerRun ?? 0);
+        const usedTokens = Number(run.metrics?.tokens?.total ?? 0);
+        if (maxTokens > 0 && usedTokens >= maxTokens && run.budgetOverride !== true) continue;
+        // Another run's tick may be the first to observe newly-ready work.
+        // Resolve routing and open gates with the same rules as its own tick.
+        this._resolveConditional(run);
+        const ready = this._readyNodes(run);
+        for (const def of ready) {
+          if (def.type === 'human_gate') {
+            this._openGate(run, def);
+            gateRuns.add(run.id);
+          }
+        }
+        const autoReady = ready.filter((def) => def.type !== 'human_gate'
+          && run.nodes[def.id]?.status === 'pending');
+        if (!autoReady.length) continue;
+        const localHeadroom = Math.max(1, Math.min(globalCap, Number(run.policy?.maxParallel) || globalCap))
+          - Object.values(run.nodes).filter((node) => node.status === 'running').length;
+        if (localHeadroom <= 0) continue;
+        eligible.set(run.id, { run, def: autoReady[0] });
+      }
+      return eligible;
+    };
+    const syncWaiters = (eligible) => {
+      const next = [];
+      const seen = new Set();
+      // Retain the age order of runs that already queued and are still
+      // eligible; append only genuinely new arrivals (or a requeued grantee).
+      for (const id of this._schedulerWaiters) {
+        if (eligible.has(id) && !seen.has(id)) {
+          next.push(id);
+          seen.add(id);
+        }
+      }
+      for (const id of eligible.keys()) {
+        if (!seen.has(id)) {
+          next.push(id);
+          seen.add(id);
+        }
+      }
+      this._schedulerWaiters = next;
+    };
+
+    // Observe waiters even while every global slot is busy. This records
+    // arrival before a later run starts, so newcomers cannot jump the queue.
+    let eligible = collectEligible();
+    syncWaiters(eligible);
+    let attempts = 0;
+    while (globalActive < globalCap && eligible.size) {
+      // Each successful grant consumes a running slot or local headroom. The
+      // guard makes a future regression fail safe rather than spin forever.
+      attempts += 1;
+      if (attempts > Math.max(8, this.runs.size * 4 + globalCap)) break;
+      const id = this._schedulerWaiters.shift();
+      const chosen = eligible.get(id);
+      if (!chosen) break;
+      this._startNode(chosen.run, chosen.def);
+      globalActive += 1;
+      eligible = collectEligible();
+      syncWaiters(eligible);
+    }
+    // A gate opened while checking another run's work must be persisted and
+    // announced to its own scheduler pass, exactly as if that run had ticked.
+    for (const id of gateRuns) {
+      if (!this.disposed) queueMicrotask(() => this._tick(id));
     }
   }
 

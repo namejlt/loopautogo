@@ -160,6 +160,93 @@ test('maxParallel is a hard global cap across independent concurrent runs', asyn
   });
 });
 
+test('round-robin scheduling gives a waiting run the next released global slot', async () => {
+  await withSandbox({ settings: { mockDelayMs: 120, maxParallel: 1 } }, async ({ engine, workspace }) => {
+    const planA = await engine.createPlanFromWorkflow({
+      title: '公平调度 A', goal: '长 run 连续多个独立节点', workspace,
+      policy: { maxParallel: 3, maxAttempts: 1, workspaceMode: 'shared' },
+      nodes: ['a1', 'a2', 'a3'].map((id) => ({
+        id, title: id, type: 'agent', role: 'builder', provider: 'mock', instructions: '模拟短任务', artifacts: [],
+      })),
+      edges: [],
+    });
+    const planB = await engine.createPlanFromWorkflow({
+      title: '公平调度 B', goal: '短 run 只等一个节点', workspace,
+      policy: { maxParallel: 1, maxAttempts: 1, workspaceMode: 'shared' },
+      nodes: [{
+        id: 'b1', title: 'b1', type: 'agent', role: 'builder', provider: 'mock', instructions: '模拟短任务', artifacts: [],
+      }],
+      edges: [],
+    });
+    const order = [];
+    const originalStart = engine._startNode.bind(engine);
+    engine._startNode = (run, def) => {
+      order.push(def.id);
+      return originalStart(run, def);
+    };
+    const startedA = await engine.startRun(planA.id);
+    const startedB = await engine.startRun(planB.id);
+    const [runA, runB] = await Promise.all([
+      waitForRun(engine, startedA.id, (run) => ['failed', 'cancelled', 'succeeded'].includes(run.status) ? run : null, { timeout: 15000 }),
+      waitForRun(engine, startedB.id, (run) => ['failed', 'cancelled', 'succeeded'].includes(run.status) ? run : null, { timeout: 15000 }),
+    ]);
+    assert.equal(runA.status, 'succeeded', runA.nodes.a1.error ?? '');
+    assert.equal(runB.status, 'succeeded', runB.nodes.b1.error ?? '');
+    assert.deepEqual(order, ['a1', 'b1', 'a2', 'a3'], 'the waiting run must receive the first released slot; ready A work must not monopolize the queue');
+  });
+});
+
+test('newly arriving runs queue behind an older waiter and cannot starve it', async () => {
+  await withSandbox({ settings: { maxParallel: 1 } }, async ({ engine }) => {
+    const makeRun = (id, nodeIds) => ({
+      id, status: 'running', updatedAt: engine.now(),
+      policy: { maxParallel: 1, maxTokensPerRun: 0 },
+      metrics: { tokens: { total: 0 } },
+      workflow: {
+        nodes: nodeIds.map((nodeId) => ({ id: nodeId, title: nodeId, type: 'agent', dependsOn: [], artifacts: [] })),
+        edges: [],
+      },
+      nodes: Object.fromEntries(nodeIds.map((nodeId) => [nodeId, { status: 'pending', attempt: 0, history: [] }])),
+    });
+    const runA = makeRun('run_a', ['a1', 'a2', 'a3']);
+    const runB = makeRun('run_b', ['b1']);
+    runB.nodes.b1.status = 'running';
+    const runD = makeRun('run_d', ['d1']);
+    for (const run of [runA, runB, runD]) engine.runs.set(run.id, run);
+    const order = [];
+    engine._startNode = (_run, def) => {
+      order.push(def.id);
+      _run.nodes[def.id].status = 'running';
+    };
+    try {
+      // B holds the only global slot while A and D become eligible.
+      engine._drainGlobalSlots();
+      // E and F arrive before B releases the slot; they must not jump A or D.
+      for (const id of ['run_e', 'run_f']) engine.runs.set(id, makeRun(id, [`${id.slice(-1)}1`]));
+      engine._drainGlobalSlots();
+      // On release the oldest zero-grant waiter A gets the slot.
+      runB.nodes.b1.status = 'succeeded';
+      runB.status = 'succeeded';
+      engine._drainGlobalSlots();
+      assert.deepEqual(order, ['a1']);
+      // Every next completion adds a fresh run. They must join the queue tail
+      // rather than repeatedly bypass A (which still has a2 pending).
+      const arrivals = ['run_g', 'run_h', 'run_i', 'run_j'];
+      for (const [index, id] of arrivals.entries()) {
+        const previous = ['a1', 'd1', 'e1', 'f1'][index];
+        const [runId] = [...engine.runs.values()].filter((run) => run.nodes[previous]).map((run) => run.id);
+        engine.runs.get(runId).nodes[previous].status = 'succeeded';
+        engine.runs.set(id, makeRun(id, [`${id.slice(-1)}1`]));
+        engine._drainGlobalSlots();
+      }
+      assert.deepEqual(order, ['a1', 'd1', 'e1', 'f1', 'a2']);
+    } finally {
+      engine.runs.clear();
+      engine._schedulerWaiters = [];
+    }
+  });
+});
+
 test('manual retry reopens conditional branches that were skipped only because their source failed', async () => {
   await withSandbox({}, async (sandbox) => {
     const marker = path.join(sandbox.root, 'route-count.txt');

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 — 2026-12-26
+## 0.3.1 — 2026-12-27
 
 - **Read-only isolation**: Git read nodes run in a disposable independent local clone (single-branch,
   `--no-hardlinks`, no remote back to the source), never a detached worktree sharing the source git-dir.
@@ -13,21 +13,32 @@
   rerun them from the rewound state. Unrelated merged writers are replayed so parallel deliverables survive.
   Replay is fail-safe: on error the integration tree returns to its prior HEAD, no gate decision is written
   and task state is not reset. Merge records are retained for audit and reconstruction.
-- **Concurrency, cancellation and gate serialization**: `maxParallel` remains a hard global cap across
-  independent runs; it does **not** promise round-robin fairness or starvation freedom. Cancel, retry, delete,
-  approve/reject and finalization share a per-run critical section. A pending cancel blocks new starts; process
-  termination is awaited after committing the cancelled state. Reject and automatic rework can no longer
-  revive a cancelled run or launch its reset nodes.
+- **Fair global scheduling, cancellation and gate serialization**: `maxParallel` remains a hard global cap across
+  independent runs. A central synchronous drain keeps a process-local FIFO of runs with eligible ready work;
+  a grantee rejoins the tail if still eligible, and newly arriving runs queue behind older waiters. Once an
+  older waiter is queued and remains eligible it cannot be repeatedly bypassed by new arrivals while slots are
+  released. A lone eligible run may use all remaining local headroom. This is cooperative scheduling, not
+  preemption, a persisted lease, a latency SLA or cross-host fairness. Cancel, retry, delete, approve/reject and
+  finalization share a per-run critical section. A pending cancel blocks new starts; process termination is
+  awaited after committing the cancelled state. Reject and automatic rework can no longer revive a cancelled
+  run or launch its reset nodes.
 - **Failure accounting and retry routing**: failed or timed-out CLI attempts retain provider-reported usage and
   count toward budgets; OpenCode multi-step usage accumulates. Manual retry reopens conditional branches that
   were skipped only because their source failed and retires stale skipped artifacts.
+- **Real local Codex acceptance**: the explicit opt-in script `scripts/real-codex-acceptance.mjs` (not part of
+  `npm test`) exercises a fresh temporary Git repository through a real Codex write node, a read-only Codex
+  reviewer in the disposable clone, and the engine's human-gate path. The script automatically calls
+  `approveGate` when it observes `waiting_approval`; this is an approval-API smoke check with no person in the
+  loop, not evidence of human participation. Local `codex-cli 0.179.0` completed both model calls in one
+  attempt with reported usage accounted, collected contract artifacts, and fast-forwarded the clean fixture to
+  the integration commit.
 - **Cleanup, reporting, storage and resume**: explicit `deleteRun` force-cleans succeeded-but-unmerged private
   worktrees/branches and surfaces cleanup failure for retry; final-report tables have matching headers; atomic
   writes no longer fall back to unsafe direct overwrite and fail visibly when rename retries exhaust; session
   IDs resume only on the same provider and stale bindings are cleared when the provider changes.
-- **Tests**: `test/v04-hardening.test.js` now has 24 top-level production-hardening tests (including the new
-  same-file downstream rewind, concurrent-cancel and read-clone ref/HEAD-boundary cases); the full suite reports
-  **116 / 116 passing** on Windows after the index refresh.
+- **Tests**: `test/v04-hardening.test.js` now has 26 top-level production-hardening tests (including FIFO
+  grant order, queueing of dynamic arrivals, same-file downstream rewind, concurrent-cancel and read-clone
+  ref/HEAD-boundary cases); the full suite reports **118 / 118 passing** on Windows after the index refresh.
   Details and remaining production boundaries are recorded in `docs/VALIDATION.md` and `docs/PRODUCTION_AUDIT.md`.
 
 ## 0.3.0 — 2026-12-26
