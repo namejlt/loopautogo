@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { JsonStore, safeJoin } from './store.js';
 import {
-  DEFAULT_SETTINGS, cloneSettings, defaultWorkspace, publicSettings, validateSettings, assertExistingDir,
+  DEFAULT_SETTINGS, cloneSettings, defaultWorkspace, publicSettings, validateSettings, assertExistingDir, PROVIDER_IDS,
 } from './settings.js';
 import {
   generatePlanFromBrief, validateWorkflow, buildNodePrompt, ancestorsOf, descendantsOf, conversationToText,
@@ -20,6 +20,13 @@ import { WorkspaceManager } from './workspace-manager.js';
 import { emptyMetrics, normalizeUsage, addUsage, classifyFailure } from './budget.js';
 import { parseStructuredResult, normalizeResultRoute } from './result-protocol.js';
 import { PRODUCT_VERSION } from './version.js';
+import { queryRunPage, cleanupEligibility, normalizeCleanupOptions, collectPending } from './history.js';
+import {
+  MAX_PRESETS, PRESET_ID, presetDefinition, normalizePresetFields, loadPresetRecords,
+} from './presets.js';
+import { runPreflight, buildFailureSummary } from './preflight.js';
+import { createAuditLog } from './audit.js';
+import { GitHubDelivery } from './delivery.js';
 
 const execFileAsync = promisify(execFile);
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
@@ -29,13 +36,16 @@ const MAX_EVENTS = 1500;
 const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024;
 const MAX_CUSTOM_TEMPLATES = 50;
 const CUSTOM_TEMPLATE_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const PROVIDERS = new Set(PROVIDER_IDS);
+const RERUN_CHANGE_KEYS = new Set(['instructions', 'provider', 'model', 'effort']);
+const RERUN_PREVIEW_TTL_MS = 5 * 60 * 1000;
 
 /**
  * Durable orchestration service. The same instance backs UI RPC calls and
  * model-facing tools; only the bridge exposes the two human-only methods.
  */
 export class OrchestratorEngine {
-  constructor({ dataDir, registry = new AdapterRegistry(), now = () => Date.now(), idFactory } = {}) {
+  constructor({ dataDir, registry = new AdapterRegistry(), now = () => Date.now(), idFactory, deliveryRunner } = {}) {
     if (!dataDir) throw new Error('dataDir is required');
     this.store = new JsonStore(dataDir);
     this.registry = registry;
@@ -47,6 +57,13 @@ export class OrchestratorEngine {
     this.plans = new Map();
     this.runs = new Map();
     this.customTemplates = new Map();
+    this.presets = new Map();
+    this._presetsFile = path.join(this.store.root, 'presets.json');
+    this._rerunPreviews = new Map();
+    this._cleanupPreviews = new Map();
+    this.audit = createAuditLog({ dataDir: path.resolve(dataDir), now });
+    this.delivery = new GitHubDelivery({ runner: deliveryRunner, now: () => new Date(this.now()).toISOString() });
+    this._deliveryLocks = new Map();
     this.controllers = new Map();
     this._ticking = new Set();
     this._tickAgain = new Set();
@@ -85,6 +102,13 @@ export class OrchestratorEngine {
       this.runs.set(run.id, run);
       await this._recoverRun(run);
     }
+    let presetRecords = [];
+    try {
+      presetRecords = loadPresetRecords(await this.store.readJson(this._presetsFile, null));
+    } catch {
+      presetRecords = [];
+    }
+    for (const record of presetRecords) this.presets.set(record.id, record);
   }
 
   async _recoverRun(run) {
@@ -270,6 +294,114 @@ export class OrchestratorEngine {
     return { id: key };
   }
 
+  // ---------------------------------------------------------------------
+  // Reusable presets and draft copies. Presets contain only frozen workflow
+  // definitions; no run output or credentials are copied.
+
+  async _persistPresets() {
+    await this.store.writeJson(this._presetsFile, {
+      version: 1,
+      presets: [...this.presets.values()].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0)),
+    });
+  }
+
+  async listPresets() {
+    await this.ready;
+    return [...this.presets.values()]
+      .map((preset) => ({
+        id: preset.id, title: preset.title, description: preset.description ?? '',
+        createdAt: preset.createdAt, updatedAt: preset.updatedAt,
+        nodeCount: preset.workflow?.nodes?.length ?? 0,
+        execution: preset.workflow?.execution ?? null,
+      }))
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  }
+
+  async savePreset(payload = {}) {
+    await this.ready;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new LoopAutoGoError('预设必须是对象', { code: 'INVALID_PRESET', status: 400 });
+    }
+    const fields = normalizePresetFields(payload);
+    let raw;
+    if (payload.planId !== undefined) raw = await this.getPlan(requireId(payload.planId, 'planId'));
+    else if (payload.runId !== undefined) raw = (await this.getRun(requireId(payload.runId, 'runId'))).workflow;
+    else raw = payload.workflow;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new LoopAutoGoError('预设需要 workflow、planId 或 runId', { code: 'INVALID_PRESET', status: 400 });
+    }
+    const normalized = validateWorkflow(raw, { settings: this.settings });
+    const workflow = presetDefinition(normalized);
+    const existing = fields.id ? this.presets.get(fields.id) : undefined;
+    if (fields.id && !existing && this.presets.size >= MAX_PRESETS) {
+      throw new LoopAutoGoError(`预设最多 ${MAX_PRESETS} 个`, { code: 'PRESET_LIMIT', status: 409 });
+    }
+    if (!existing && this.presets.size >= MAX_PRESETS) {
+      throw new LoopAutoGoError(`预设最多 ${MAX_PRESETS} 个`, { code: 'PRESET_LIMIT', status: 409 });
+    }
+    const at = this.now();
+    const id = fields.id ?? this.idFactory('preset').toLowerCase();
+    if (!PRESET_ID.test(id)) throw new LoopAutoGoError('预设 id 无效', { code: 'INVALID_PRESET', status: 400 });
+    const record = {
+      id, title: fields.title, description: fields.description, workflow,
+      createdAt: existing?.createdAt ?? at, updatedAt: at,
+      source: payload.source && typeof payload.source === 'object' ? structuredClone(payload.source) : { kind: 'manual' },
+    };
+    this.presets.set(id, record);
+    await this._persistPresets();
+    return structuredClone(record);
+  }
+
+  async deletePreset(presetId) {
+    await this.ready;
+    const id = requireId(presetId, 'presetId');
+    if (!this.presets.has(id)) throw new LoopAutoGoError(`找不到预设：${id}`, { code: 'PRESET_NOT_FOUND', status: 404 });
+    this.presets.delete(id);
+    await this._persistPresets();
+    return { id };
+  }
+
+  async launchPreset(presetId, options = {}) {
+    await this.ready;
+    const id = requireId(presetId, 'presetId');
+    const preset = this.presets.get(id);
+    if (!preset) throw new LoopAutoGoError(`找不到预设：${id}`, { code: 'PRESET_NOT_FOUND', status: 404 });
+    const workflow = validateWorkflow(structuredClone(preset.workflow), { settings: this.settings });
+    assertExistingDir(workflow.workspace, '工作目录');
+    const plan = await this._createPlan(workflow, { draft: true, presetId: id });
+    // Presets never auto-start by default. Callers may explicitly opt in.
+    if (options?.start === true) {
+      const run = await this.startRun(plan.id);
+      return { plan, run };
+    }
+    return plan;
+  }
+
+  async duplicatePlan(planId, options = {}) {
+    await this.ready;
+    const source = await this.getPlan(requireId(planId, 'planId'));
+    const workflow = validateWorkflow(structuredClone(source), { settings: this.settings });
+    assertExistingDir(workflow.workspace, '工作目录');
+    return this._createPlan(workflow, {
+      draft: true,
+      title: typeof options?.title === 'string' && options.title.trim() ? options.title.trim() : `${source.title} 副本`,
+      copiedFromPlanId: source.id,
+    });
+  }
+
+  async duplicateRun(runId, options = {}) {
+    await this.ready;
+    const source = await this.getRun(requireId(runId, 'runId'));
+    if (!source.workflow) throw new LoopAutoGoError('该运行缺少冻结的工作流定义', { code: 'INVALID_WORKFLOW', status: 409 });
+    const workflow = validateWorkflow(structuredClone(source.workflow), { settings: this.settings });
+    assertExistingDir(workflow.workspace, '工作目录');
+    return this._createPlan(workflow, {
+      draft: true,
+      title: typeof options?.title === 'string' && options.title.trim() ? options.title.trim() : `${source.title} 副本`,
+      copiedFromRunId: source.id,
+    });
+  }
+
   _persistTemplates() {
     return this.store.writeJson(this.store.templatesFile, {
       version: 1,
@@ -307,6 +439,14 @@ export class OrchestratorEngine {
         workspace,
       }, this.settings);
     }
+    // Explicit plan-wide execution values are frozen with the workflow. Node
+    // values take precedence at runtime, but unsupported explicit requests
+    // must fail here instead of after a run has already been created.
+    const execution = { ...(workflow.execution ?? {}) };
+    if (typeof input.model === 'string' && input.model.trim()) execution.model = input.model.trim();
+    if (typeof input.effort === 'string' && input.effort.trim()) execution.effort = input.effort.trim();
+    if (Object.keys(execution).length > 0) workflow = validateWorkflow({ ...workflow, execution }, { settings: this.settings });
+    this._validateWorkflowCapabilities(workflow);
     assertExistingDir(workflow.workspace, '工作目录');
     return this._createPlan(workflow);
   }
@@ -322,18 +462,28 @@ export class OrchestratorEngine {
         ? rawWorkflow.workspace.trim() : defaultWorkspace(this.settings),
       source: { ...(rawWorkflow.source ?? {}), ...(meta.source ?? {}), kind: rawWorkflow.source?.kind ?? meta.source?.kind ?? 'manual' },
     }, { settings: this.settings });
+    this._validateWorkflowCapabilities(normalized);
     assertExistingDir(normalized.workspace, '工作目录');
     return this._createPlan(normalized);
   }
 
-  async _createPlan(workflow) {
+  async _createPlan(workflow, extra = {}) {
     const at = this.now();
+    const planId = this.idFactory('plan');
     const plan = {
-      id: this.idFactory('plan'),
+      id: planId,
       createdAt: at,
       updatedAt: at,
       ...structuredClone(workflow),
+      ...(extra.draft ? { draft: true } : {}),
+      ...(extra.title ? { title: extra.title.slice(0, 120) } : {}),
+      ...(extra.presetId ? { presetId: extra.presetId } : {}),
+      ...(extra.copiedFromPlanId ? { copiedFromPlanId: extra.copiedFromPlanId } : {}),
+      ...(extra.copiedFromRunId ? { copiedFromRunId: extra.copiedFromRunId } : {}),
     };
+    plan.id = planId;
+    plan.createdAt = at;
+    plan.updatedAt = at;
     this.plans.set(plan.id, plan);
     await this._persistPlan(plan);
     return structuredClone(plan);
@@ -382,8 +532,12 @@ export class OrchestratorEngine {
       ...(plan.templateName ? { templateName: plan.templateName } : {}),
       source: plan.source ?? { kind: 'manual' }, conversationContext: plan.conversationContext ?? '',
       policy: plan.policy, nodes: plan.nodes, edges: plan.edges,
+      ...(plan.execution ? { execution: plan.execution } : {}),
     });
     assertExistingDir(workflow.workspace, '工作目录');
+    // Read-only snapshot. Warnings (dirty tree, lock files) never block a
+    // legacy workflow; the snapshot lets later failures point at environment.
+    const preflight = await this.runPreflightForWorkflow(workflow);
     const at = this.now();
     const run = {
       id: this.idFactory('run'),
@@ -413,6 +567,7 @@ export class OrchestratorEngine {
       reworkFeedback: {},
       metrics: emptyMetrics(),
       diagnostics: [],
+      preflight,
       checkpoints: [],
       autoReworks: [],
     };
@@ -438,7 +593,7 @@ export class OrchestratorEngine {
     await this.ready;
     const run = this.runs.get(runId);
     if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
-    return structuredClone(run);
+    return presentRun(run);
   }
 
   async listRuns() {
@@ -446,15 +601,442 @@ export class OrchestratorEngine {
     return [...this.runs.values()].map((run) => runSummary(run)).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
+  async queryRuns(options = {}) {
+    await this.ready;
+    return queryRunPage(this.runs.values(), options, runSummary, this.now());
+  }
+
+  deliverRun(runId, options = {}) {
+    return this._deliveryOperation(runId, 'deliver', options);
+  }
+
+  refreshDelivery(runId, options = {}) {
+    return this._deliveryOperation(runId, 'refresh', options);
+  }
+
+  createDeliveryIssue(runId, input = {}, options = {}) {
+    return this._deliveryOperation(runId, 'issue', { ...options, input });
+  }
+
+  _deliveryOperation(runId, operation, options = {}) {
+    const id = requireId(runId, 'runId');
+    const previous = this._deliveryLocks.get(id) ?? Promise.resolve();
+    const task = previous.catch(() => {}).then(async () => {
+      await this.ready;
+      const run = this.runs.get(id);
+      if (!run) throw new LoopAutoGoError(`找不到运行：${id}`, { code: 'RUN_NOT_FOUND', status: 404 });
+      if (run.status !== 'succeeded') {
+        throw new LoopAutoGoError('只有已成功的运行可以交付或刷新交付状态', { code: 'RUN_NOT_SUCCEEDED', status: 409 });
+      }
+      const reportPath = run.finalReport?.relativePath
+        ? safeJoin(path.join(this.store.artifactsDir, run.id), run.finalReport.relativePath) : undefined;
+      let next;
+      if (operation === 'deliver') {
+        next = await this.delivery.deliver(run, { settings: this.settings, finalReportPath: reportPath });
+      } else if (operation === 'refresh') {
+        next = await this.delivery.refresh(run, { settings: this.settings });
+      } else {
+        const input = options.input ?? {};
+        next = await this.delivery.createIssue(run, {
+          settings: this.settings, title: input.title, body: input.body, finalReportPath: reportPath,
+        });
+      }
+      // Delivery is a side channel: it never changes the run's terminal status,
+      // commits, artifacts or evidence. A failure only replaces run.delivery.
+      run.delivery = next;
+      run.updatedAt = this.now();
+      this._pushEvent(run, `delivery/${operation}`, next.status === 'disabled'
+        ? '交付模式为本地，未调用 GitHub CLI'
+        : `交付操作 ${operation}：${next.status}${next.reason?.code ? `（${next.reason.code}）` : ''}`, {
+        data: { operation, status: next.status, mode: next.mode, reason: next.reason?.code ?? null },
+      });
+      await this._persistRun(run);
+      await this._audit(`delivery.${operation}`, {
+        runId: run.id, actor: options.actor,
+        details: { status: next.status, mode: next.mode, reason: next.reason?.code ?? null },
+      });
+      return structuredClone(next);
+    });
+    const tail = task.then(() => undefined, () => undefined);
+    this._deliveryLocks.set(id, tail);
+    tail.then(() => {
+      if (this._deliveryLocks.get(id) === tail) this._deliveryLocks.delete(id);
+    });
+    return task;
+  }
+
+  async archiveRun(runId) {
+    await this.ready;
+    const run = this.runs.get(requireId(runId, 'runId'));
+    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+    if (!run.archivedAt) {
+      run.archivedAt = this.now();
+      run.updatedAt = run.archivedAt;
+      this._pushEvent(run, 'run/archived', '运行已归档；状态和审批不受影响');
+      await this._persistRun(run);
+    }
+    return { ...runSummary(run), archivedAt: run.archivedAt, pinned: run.pinned === true };
+  }
+
+  async restoreRun(runId) {
+    await this.ready;
+    const run = this.runs.get(requireId(runId, 'runId'));
+    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+    if (run.archivedAt) {
+      delete run.archivedAt;
+      run.updatedAt = this.now();
+      this._pushEvent(run, 'run/restored', '运行已取消归档');
+      await this._persistRun(run);
+    }
+    return { ...runSummary(run), archivedAt: null, pinned: run.pinned === true };
+  }
+
+  async pinRun(runId, pinned = true) {
+    await this.ready;
+    const run = this.runs.get(requireId(runId, 'runId'));
+    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+    if (typeof pinned !== 'boolean') throw new LoopAutoGoError('pinned 必须是布尔值', { code: 'BAD_REQUEST' });
+    if (pinned) run.pinned = true; else delete run.pinned;
+    run.updatedAt = this.now();
+    await this._persistRun(run);
+    return { ...runSummary(run), archivedAt: run.archivedAt ?? null, pinned: run.pinned === true };
+  }
+
+  async previewNodeRerun(runId, nodeId, changes = {}) {
+    await this.ready;
+    const run = this.runs.get(requireId(runId, 'runId'));
+    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+    const targetId = requireId(nodeId, 'nodeId');
+    const def = run.workflow?.nodes?.find((item) => item.id === targetId);
+    if (!def) throw new LoopAutoGoError(`找不到节点：${targetId}`, { code: 'NODE_NOT_FOUND', status: 404 });
+    this._assertRerunAllowed(run, def);
+    const normalizedChanges = this._normalizeRerunChanges(changes);
+    const defsById = new Map(run.workflow.nodes.map((item) => [item.id, item]));
+    const resetNodeIds = [targetId, ...descendantsOf(targetId, defsById)];
+    const resetSet = new Set(resetNodeIds);
+    const reasons = [];
+    if (def.workspaceAccess !== 'read') reasons.push('目标节点是写者，可能修改工作区');
+    if (def.type === 'script') reasons.push('目标节点是脚本，可能产生外部副作用');
+    if (!run.workspaceInfo?.available || run.workspaceInfo?.mode === 'shared') reasons.push('运行使用共享工作区，重跑会直接作用于原目录');
+    const now = this.now();
+    for (const [key, preview] of this._rerunPreviews) {
+      if (preview.expiresAt <= now) this._rerunPreviews.delete(key);
+    }
+    const previewId = crypto.randomBytes(18).toString('base64url');
+    this._rerunPreviews.set(previewId, {
+      runId: run.id, nodeId: targetId, changes: normalizedChanges,
+      resetNodeIds, expiresAt: now + RERUN_PREVIEW_TTL_MS,
+    });
+    return {
+      previewId, runId: run.id, nodeId: targetId, changes: normalizedChanges,
+      resetNodeIds,
+      affectedNodes: resetNodeIds.map((id) => ({ id, title: defsById.get(id)?.title ?? id, type: defsById.get(id)?.type ?? 'agent' })),
+      retainedNodes: run.workflow.nodes.filter((item) => !resetSet.has(item.id)).map((item) => ({ id: item.id, title: item.title })),
+      invalidatedApprovals: (run.gateHistory ?? []).filter((entry) => resetSet.has(entry.gateId)).map((entry) => entry.gateId),
+      writeSideEffects: { requiresConfirmation: reasons.length > 0, reasons },
+      expiresAt: now + RERUN_PREVIEW_TTL_MS,
+    };
+  }
+
+  _assertRerunAllowed(run, def) {
+    if (def.type !== 'agent') {
+      throw new LoopAutoGoError('只有 agent 节点可以重跑；人工关口和脚本节点不可重跑', { code: 'NODE_NOT_RERUNNABLE', status: 409 });
+    }
+    if (run.status === 'running' || this._runHasController(run.id)) {
+      throw new LoopAutoGoError('运行中或仍有节点控制器在收尾，不能重跑', { code: 'RUN_ACTIVE', status: 409 });
+    }
+    const pending = Object.entries(run.nodes ?? {})
+      .filter(([, node]) => node.status === 'waiting_approval' && node.gate?.status === 'pending')
+      .map(([id]) => id);
+    if (pending.length) {
+      throw new LoopAutoGoError('仍有待审批关口，请先处理后再重跑；重跑不会自动通过任何审批', {
+        code: 'PENDING_GATE', status: 409, details: { nodes: pending },
+      });
+    }
+    if (run.status !== 'paused' && !TERMINAL.has(run.status)) {
+      throw new LoopAutoGoError('只有已结束或已暂停的运行可以重跑节点', { code: 'RUN_NOT_RERUNNABLE', status: 409 });
+    }
+  }
+
+  _normalizeRerunChanges(changes) {
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+      throw new LoopAutoGoError('changes 必须是对象', { code: 'INVALID_RERUN_CHANGES', status: 400 });
+    }
+    for (const key of Object.keys(changes)) {
+      if (!RERUN_CHANGE_KEYS.has(key)) {
+        throw new LoopAutoGoError(`重跑只允许修改 instructions/provider/model/effort，不支持 ${String(key).slice(0, 60)}`, {
+          code: 'INVALID_RERUN_CHANGES', status: 400,
+        });
+      }
+    }
+    const out = {};
+    if (Object.prototype.hasOwnProperty.call(changes, 'instructions')) {
+      if (typeof changes.instructions !== 'string' || !changes.instructions.trim() || changes.instructions.trim().length > 30000) {
+        throw new LoopAutoGoError('重跑 instructions 必须是 1–30000 个字符的文本', { code: 'INVALID_RERUN_CHANGES', status: 400 });
+      }
+      out.instructions = changes.instructions.trim();
+    }
+    if (Object.prototype.hasOwnProperty.call(changes, 'provider')) {
+      if (typeof changes.provider !== 'string' || !changes.provider.trim() || changes.provider.trim().length > 80) {
+        throw new LoopAutoGoError('重跑 provider 无效', { code: 'INVALID_RERUN_CHANGES', status: 400 });
+      }
+      out.provider = changes.provider.trim();
+    }
+    for (const [key, max] of [['model', 160], ['effort', 40]]) {
+      if (!Object.prototype.hasOwnProperty.call(changes, key)) continue;
+      const value = changes[key];
+      if (value === null || value === '') { out[key] = ''; continue; }
+      if (typeof value !== 'string' || !value.trim() || value.trim().length > max) {
+        throw new LoopAutoGoError(`重跑 ${key} 必须是 1–${max} 个字符的文本或 null`, { code: 'INVALID_RERUN_CHANGES', status: 400 });
+      }
+      out[key] = value.trim();
+    }
+    return out;
+  }
+
+  async rerunNode(runId, nodeId, changes = {}, options = {}) {
+    await this.ready;
+    const key = requireId(runId, 'runId');
+    return this._withGateLock(key, () => this._rerunNodeLocked(key, nodeId, changes, options));
+  }
+
+  async _rerunNodeLocked(runId, nodeId, changes, options = {}) {
+    const run = this.runs.get(runId);
+    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+    const targetId = requireId(nodeId, 'nodeId');
+    const def = run.workflow?.nodes?.find((item) => item.id === targetId);
+    if (!def) throw new LoopAutoGoError(`找不到节点：${targetId}`, { code: 'NODE_NOT_FOUND', status: 404 });
+    this._assertRerunAllowed(run, def);
+    const normalizedChanges = this._normalizeRerunChanges(changes);
+    const previewId = typeof options?.previewId === 'string' ? options.previewId : '';
+    const preview = previewId ? this._rerunPreviews.get(previewId) : null;
+    const at = this.now();
+    if (!preview || preview.expiresAt <= at || preview.runId !== run.id || preview.nodeId !== targetId
+      || canonicalJson(preview.changes) !== canonicalJson(normalizedChanges)) {
+      throw new LoopAutoGoError('节点重跑预览已失效、已使用或与请求不一致，请重新预览', {
+        code: 'RERUN_PREVIEW_INVALID', status: 409,
+      });
+    }
+    const reasons = [];
+    if (def.workspaceAccess !== 'read') reasons.push('目标节点是写者，可能修改工作区');
+    if (def.type === 'script') reasons.push('目标节点是脚本，可能产生外部副作用');
+    if (!run.workspaceInfo?.available || run.workspaceInfo?.mode === 'shared') reasons.push('运行使用共享工作区，重跑会直接作用于原目录');
+    if (reasons.length && options?.confirmed !== true) {
+      throw new LoopAutoGoError(`重跑需要显式确认：${reasons.join('；')}`, {
+        code: 'RERUN_CONFIRM_REQUIRED', status: 409, details: { reasons },
+      });
+    }
+    // All validation passed: consume the single-use preview before mutation.
+    this._rerunPreviews.delete(previewId);
+    const defsById = new Map(run.workflow.nodes.map((item) => [item.id, item]));
+    const resetNodeIds = [targetId, ...descendantsOf(targetId, defsById)];
+    const resetSet = new Set(resetNodeIds);
+
+    // Validate the edited definition before touching workspace evidence.
+    const candidate = structuredClone(run.workflow);
+    const candidateTarget = candidate.nodes.find((item) => item.id === targetId);
+    if (normalizedChanges.instructions !== undefined) candidateTarget.instructions = normalizedChanges.instructions;
+    if (normalizedChanges.provider !== undefined) candidateTarget.provider = normalizedChanges.provider;
+    for (const field of ['model', 'effort']) {
+      if (normalizedChanges[field] === undefined) continue;
+      if (normalizedChanges[field] === '') delete candidateTarget[field];
+      else candidateTarget[field] = normalizedChanges[field];
+    }
+    const validated = validateWorkflow(candidate, { settings: this.settings });
+    const newDef = validated.nodes.find((item) => item.id === targetId);
+
+    // Preserve every old writer branch/worktree. Never reset or force-move it.
+    for (const id of resetNodeIds) {
+      const oldDef = defsById.get(id);
+      if (oldDef?.workspaceAccess === 'write') {
+        await this.workspaces.archiveNodeWorkspace(run, oldDef, previewId.slice(0, 18));
+      }
+    }
+
+    for (const id of resetNodeIds) {
+      const node = run.nodes[id];
+      if (!node) continue;
+      for (const artifact of run.artifacts ?? []) {
+        if (artifact.nodeId === id && artifact.active !== false) {
+          artifact.active = false;
+          artifact.inactiveReason = 'node-rerun';
+        }
+      }
+      if (node.status === 'waiting_approval' && node.gate?.status === 'pending') node.gate.status = 'invalidated';
+      node.status = 'pending';
+      this._clearNodeForReplay(node);
+      node.artifacts = [];
+      delete node.sessionId;
+      delete node.sessionProvider;
+      delete node.sessionModel;
+      delete node.sessionEffort;
+      if (Array.isArray(node.history)) {
+        for (const entry of node.history) {
+          if (entry.status === 'running' || entry.status === 'waiting_approval') entry.status = 'interrupted';
+        }
+      }
+    }
+    run.workflow.nodes = run.workflow.nodes.map((item) => (item.id === targetId ? newDef : item));
+    const oldReport = run.finalReport;
+    if (oldReport) {
+      oldReport.active = false;
+      oldReport.inactiveReason = 'node-rerun';
+      delete run.finalReport;
+    }
+    run.status = 'running';
+    delete run.endedAt;
+    run.updatedAt = at;
+    this._pushEvent(run, 'node/rerun_requested', `节点重跑已确认：${def.title}（将重新执行 ${resetNodeIds.length} 个节点）`, {
+      nodeId: targetId, data: { resetNodeIds, changes: normalizedChanges, requiresConfirmation: reasons.length > 0, actor: normalizeActor(options.actor) },
+    });
+    await this._persistRun(run);
+    await this._audit('node.rerun', {
+      runId: run.id, actor: options.actor,
+      details: { nodeId: targetId, resetNodeIds, changes: normalizedChanges, confirmed: options?.confirmed === true },
+    });
+    if (!this.disposed) queueMicrotask(() => this._tick(run.id));
+    return structuredClone(run);
+  }
+
+  _runHasController(runId) {
+    const prefix = `${runId}\0`;
+    for (const key of this.controllers.keys()) if (key.startsWith(prefix)) return true;
+    return false;
+  }
+
+  async _runBytes(run) {
+    let total = 0;
+    const candidates = [this._runFile(run.id), path.join(this.store.artifactsDir, run.id)];
+    for (const target of candidates) {
+      try {
+        const stat = await fs.stat(target);
+        if (stat.isFile()) total += stat.size;
+        else if (stat.isDirectory()) {
+          for (const name of await fs.readdir(target)) {
+            try {
+              const child = await fs.stat(path.join(target, name));
+              if (child.isFile()) total += child.size;
+            } catch { /* evidence may disappear only through explicit cleanup */ }
+          }
+        }
+      } catch { /* absent legacy artifacts are valid */ }
+    }
+    return total;
+  }
+
+  async previewCleanup(options = {}) {
+    await this.ready;
+    const at = this.now();
+    const normalized = normalizeCleanupOptions(options, at);
+    const candidates = [];
+    let totalBytes = 0;
+    for (const run of this.runs.values()) {
+      const reason = cleanupEligibility(run, {
+        ...normalized, hasController: this._runHasController(run.id),
+      });
+      if (reason) continue;
+      const bytes = await this._runBytes(run);
+      totalBytes += bytes;
+      candidates.push({ ...runSummary(run), archivedAt: run.archivedAt ?? null, bytes });
+    }
+    candidates.sort((a, b) => (a.endedAt ?? a.updatedAt) - (b.endedAt ?? b.updatedAt) || a.id.localeCompare(b.id));
+    const confirmToken = crypto.randomBytes(18).toString('hex');
+    this._cleanupPreviews.set(confirmToken, {
+      at, expiresAt: at + 5 * 60 * 1000,
+      candidateIds: new Set(candidates.map((item) => item.id)), options: normalized,
+    });
+    this._prunePreviews(at);
+    return {
+      candidates, candidateIds: candidates.map((item) => item.id), totalBytes,
+      confirmToken, expiresAt: at + 5 * 60 * 1000, requiresConfirmation: true,
+    };
+  }
+
+  async cleanupRuns(payload = {}, options = {}) {
+    await this.ready;
+    const token = requireId(payload.confirmToken, 'confirmToken');
+    const preview = this._cleanupPreviews.get(token);
+    // A preview token is single-use even when a later candidate fails revalidation.
+    this._cleanupPreviews.delete(token);
+    if (!preview || preview.expiresAt < this.now()) {
+      throw new LoopAutoGoError('清理预览已过期或不存在，请重新预览', { code: 'CLEANUP_TOKEN_INVALID', status: 409 });
+    }
+    if (!Array.isArray(payload.candidateIds)) {
+      throw new LoopAutoGoError('candidateIds 必须是数组', { code: 'BAD_REQUEST' });
+    }
+    const requested = new Set(payload.candidateIds.map((id) => requireId(id, 'candidateId')));
+    const deleted = [];
+    const skipped = [];
+    for (const id of requested) {
+      const run = this.runs.get(id);
+      if (!preview.candidateIds.has(id) || !run) { skipped.push({ id, reason: 'not-in-preview' }); continue; }
+      const reason = cleanupEligibility(run, {
+        ...preview.options, now: this.now(), hasController: this._runHasController(run.id),
+      });
+      if (reason) { skipped.push({ id, reason }); continue; }
+      try {
+        await this.deleteRun(id);
+        deleted.push(id);
+        await this._audit('run.cleanup', {
+          runId: id, actor: options.actor, details: { previewId: token, olderThanDays: preview.options?.olderThanDays },
+        });
+      } catch (error) {
+        skipped.push({ id, reason: error?.code ?? 'DELETE_FAILED' });
+      }
+    }
+    return { deleted, skipped };
+  }
+
+  async _audit(action, { runId, actor, details } = {}) {
+    const normalized = normalizeActor(actor);
+    const actorLabel = normalized.kind === 'host-peer'
+      ? `${normalized.principalKind}:${normalized.peerId || 'unknown'}` : normalized.kind;
+    const source = normalized.source ?? (normalized.kind === 'host-peer'
+      ? `dsh-host:${normalized.principalKind}` : 'local-unverified');
+    await this.audit.append({
+      action, actor: actorLabel.slice(0, 80), source: source.slice(0, 80),
+      ...(runId ? { runId } : {}), ...(details ? { details } : {}),
+    });
+  }
+
+  _prunePreviews(at) {
+    for (const [token, item] of this._cleanupPreviews) if (item.expiresAt < at) this._cleanupPreviews.delete(token);
+    for (const [token, item] of this._rerunPreviews) if (item.expiresAt < at) this._rerunPreviews.delete(token);
+  }
+
   async getState(runId) {
     await this.ready;
-    const providers = await this.detectProviders(false);
+    const detected = await this.detectProviders(false);
+    const withCapabilities = (provider) => {
+      const config = this.settings.providers?.[provider.id] ?? {};
+      try {
+        const capabilities = this.registry.capabilitiesFor(provider.id, config);
+        return { ...provider, ...(capabilities ? { capabilities: structuredClone(capabilities) } : {}) };
+      } catch (error) {
+        // An extension may be registered without a readable capability shape.
+        // Keep the provider discoverable, but never invent models/efforts.
+        return {
+          ...provider,
+          capabilityWarning: redactSecrets(error?.message ?? String(error)).slice(0, 300),
+        };
+      }
+    };
+    const providers = detected.map(withCapabilities);
+    // detectAll covers the built-in CLIs. Trusted in-process adapters are
+    // registered separately and should be selectable in the UI as well.
+    for (const [id, custom] of this.registry.providers ?? []) {
+      if (providers.some((provider) => provider.id === id)) continue;
+      providers.push(withCapabilities({
+        id, label: custom.label ?? id, custom: true, installed: true, enabled: true,
+        available: true, version: '', path: '', source: 'extension', reason: '',
+      }));
+    }
     const [plans, runs, templates] = await Promise.all([this.listPlans(), this.listRuns(), this.listTemplates()]);
     let run = null;
     if (runId) {
       const found = this.runs.get(runId);
       if (!found) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
-      run = structuredClone(found);
+      run = presentRun(found);
     }
     return {
       settings: publicSettings(this.settings),
@@ -468,6 +1050,24 @@ export class OrchestratorEngine {
       metrics: this.getMetrics(),
       serverTime: this.now(),
     };
+  }
+
+  async preflightPlan(planId) {
+    await this.ready;
+    const plan = this.plans.get(requireId(planId, 'planId'));
+    if (!plan) throw new LoopAutoGoError(`找不到计划：${planId}`, { code: 'PLAN_NOT_FOUND', status: 404 });
+    return this.runPreflightForWorkflow({
+      title: plan.title, goal: plan.goal, template: plan.template, workspace: plan.workspace,
+      policy: plan.policy, nodes: plan.nodes, edges: plan.edges,
+      ...(plan.execution ? { execution: plan.execution } : {}),
+    });
+  }
+
+  async runPreflightForWorkflow(workflow) {
+    return runPreflight({
+      workspace: workflow.workspace, workflow, settings: this.settings,
+      registry: this.registry, now: this.now,
+    });
   }
 
   async control(runId, op) {
@@ -702,6 +1302,7 @@ export class OrchestratorEngine {
     delete node.stderr;
     delete node.error;
     delete node.lastError;
+    delete node.errorCode;
     delete node.exitCode;
     delete node.model;
     delete node.usage;
@@ -725,6 +1326,11 @@ export class OrchestratorEngine {
     delete node.workspace;
     delete node.reason;
     delete node.interrupted;
+    delete node.errorCode;
+    delete node.requested;
+    delete node.applied;
+    delete node.degradation;
+    delete node.effort;
   }
 
   async _tick(runId) {
@@ -982,6 +1588,105 @@ export class OrchestratorEngine {
     this._pushEvent(run, 'gate/waiting', `等待人工审核：${def.title}`, { nodeId: def.id, attempt: node.attempt });
   }
 
+  /** Effective execution: node > frozen workflow.execution > settings > adapter default. */
+  _resolveNodeExecution(run, def) {
+    const execution = run.workflow?.execution ?? {};
+    const explicit = (value) => (typeof value === 'string' && value && value !== 'auto' ? value : undefined);
+    const provider = explicit(def.provider) ?? explicit(execution.provider)
+      ?? explicit(this.settings.defaultProvider) ?? 'auto';
+    return {
+      provider,
+      ...(def.model !== undefined ? { model: def.model } : execution.model !== undefined ? { model: execution.model } : {}),
+      ...(def.effort !== undefined ? { effort: def.effort } : execution.effort !== undefined ? { effort: execution.effort } : {}),
+    };
+  }
+
+  _sessionMatches(node, provider, requested) {
+    if (node.sessionProvider !== provider) return false;
+    const model = requested.model ?? '';
+    const effort = requested.effort ?? '';
+    // Legacy sessions have no recorded model/effort. They may resume only
+    // when the caller has not requested a different execution profile.
+    if ((node.sessionModel ?? '') !== model && (node.sessionModel !== undefined || model !== '')) return false;
+    if ((node.sessionEffort ?? '') !== effort && (node.sessionEffort !== undefined || effort !== '')) return false;
+    return true;
+  }
+
+  _assertExplicitCapabilities(provider, requested) {
+    const config = this.settings.providers?.[provider] ?? {};
+    const model = requested.model;
+    const effort = requested.effort;
+    const explicitModel = model !== undefined && model !== '' && model !== config.model;
+    const explicitEffort = effort !== undefined && effort !== '' && effort !== config.effort;
+    if (!explicitModel && !explicitEffort) return;
+    let capabilities;
+    try {
+      capabilities = typeof this.registry.capabilitiesFor === 'function'
+        ? this.registry.capabilitiesFor(provider, config) : null;
+    } catch (error) {
+      if (error?.code === 'UNKNOWN_PROVIDER') throw error;
+      capabilities = null;
+    }
+    if (!capabilities) return;
+    if (explicitModel) {
+      const models = capabilities.models ?? {};
+      const allowed = models.kind === 'freeform' ? (model.length > 0 && model.length <= 160)
+        : Array.isArray(models.values) && models.values.includes(model);
+      if (capabilities.supportsModel === false || !allowed) {
+        throw new LoopAutoGoError(`执行器 ${provider} 不支持显式模型「${String(model).slice(0, 160)}」`, {
+          code: 'MODEL_UNSUPPORTED', status: 400, details: { provider, model },
+        });
+      }
+    }
+    if (explicitEffort) {
+      const efforts = capabilities.efforts ?? {};
+      const allowed = capabilities.supportsEffort === true
+        && (efforts.kind === 'freeform' || !Array.isArray(efforts.values) || efforts.values.length === 0
+          || efforts.values.includes(effort));
+      if (!allowed) {
+        throw new LoopAutoGoError(`执行器 ${provider} 不支持显式推理强度「${String(effort).slice(0, 40)}」`, {
+          code: 'EFFORT_UNSUPPORTED', status: 400, details: { provider, effort },
+        });
+      }
+    }
+  }
+
+  _validateWorkflowCapabilities(workflow) {
+    const execution = workflow.execution ?? {};
+    const explicit = (value) => (typeof value === 'string' && value && value !== 'auto' ? value : undefined);
+    for (const node of workflow.nodes ?? []) {
+      if (node.type !== 'agent') continue;
+      const provider = explicit(node.provider) ?? explicit(execution.provider)
+        ?? explicit(this.settings.defaultProvider) ?? 'auto';
+      if (provider === 'auto') continue;
+      this._assertExplicitCapabilities(provider, {
+        model: node.model ?? execution.model,
+        effort: node.effort ?? execution.effort,
+      });
+    }
+  }
+
+  _appendAttempt(run, def, node, attempt, details) {
+    node.attempts ??= [];
+    const startedAt = details.startedAt ?? node.startedAt;
+    const endedAt = details.endedAt ?? this.now();
+    const record = {
+      attempt, status: details.status, startedAt, endedAt,
+      durationMs: Math.max(0, endedAt - (startedAt ?? endedAt)),
+      provider: node.provider ?? '', model: node.model ?? '', effort: node.effort ?? '',
+      requested: node.requested ? structuredClone(node.requested) : undefined,
+      applied: node.applied ? structuredClone(node.applied) : undefined,
+      degradation: Array.isArray(node.degradation) ? structuredClone(node.degradation) : [],
+      artifactIds: (run.artifacts ?? []).filter((artifact) => artifact.nodeId === def.id && artifact.attempt === attempt).map((artifact) => artifact.id),
+      ...(details.exitCode !== undefined ? { exitCode: details.exitCode } : {}),
+      ...(details.error ? { error: details.error } : {}),
+      ...(details.evidence ? { evidence: details.evidence } : {}),
+    };
+    const index = node.attempts.findIndex((item) => item.attempt === attempt);
+    if (index >= 0) node.attempts[index] = record; else node.attempts.push(record);
+    if (node.attempts.length > 100) node.attempts.splice(0, node.attempts.length - 100);
+  }
+
   _startNode(run, def) {
     const node = run.nodes[def.id];
     const at = this.now();
@@ -1009,8 +1714,13 @@ export class OrchestratorEngine {
     delete node.lastActivityAt;
     delete node.heartbeatAt;
     delete node.interrupted;
+    delete node.applied;
+    delete node.degradation;
     node.artifacts = [];
     node.provider = def.type === 'script' ? 'script' : def.provider ?? 'auto';
+    const requested = this._resolveNodeExecution(run, def);
+    node.requested = { provider: requested.provider, model: requested.model ?? '', effort: requested.effort ?? '' };
+    node.effort = requested.effort ?? '';
     node.history ??= [];
     node.history.push({ attempt: node.attempt, status: 'running', provider: node.provider, startedAt: at });
     run.updatedAt = at;
@@ -1152,7 +1862,8 @@ export class OrchestratorEngine {
         node.provider = 'script';
         result = await runScriptNode({ command: def.command, workspace: nodeWorkspace, artifactDir, signal: controller.signal, onStdout: (chunk) => onChunk(chunk, false), onStderr: (chunk) => onChunk(chunk, true), onActivity });
       } else {
-        const provider = await resolveProviderForNode(def.provider, this.settings, this.registry);
+        const requested = this._resolveNodeExecution(run, def);
+        const provider = await resolveProviderForNode(requested.provider, this.settings, this.registry);
         if (!this._isLive(run, nodeId, attempt)) return;
         node.provider = provider;
         const history = node.history.at(-1);
@@ -1161,12 +1872,14 @@ export class OrchestratorEngine {
         // it. After an explicit switch or automatic fallback, never hand one
         // vendor's opaque ID to another; discard it so the new attempt starts
         // a clean session and the eventual result records the new binding.
-        const resumableSessionId = node.sessionId && node.sessionProvider === provider
+        const resumableSessionId = node.sessionId && this._sessionMatches(node, provider, requested)
           ? node.sessionId
           : undefined;
         if (node.sessionId && !resumableSessionId) {
           node.sessionId = null;
           node.sessionProvider = null;
+          node.sessionModel = null;
+          node.sessionEffort = null;
         }
         const dependencyOutputs = this._dependencyOutputs(run, def);
         const prompt = buildNodePrompt({
@@ -1180,8 +1893,17 @@ export class OrchestratorEngine {
         });
         node.prompt = prompt;
         await this._persistRun(run);
+        const effectiveDef = {
+          ...def,
+          provider: requested.provider,
+          ...(requested.model !== undefined ? { model: requested.model } : {}),
+          ...(requested.effort !== undefined ? { effort: requested.effort } : {}),
+        };
+        this._assertExplicitCapabilities(provider, requested);
         result = await runAgentProvider({
-          provider, prompt, workspace: nodeWorkspace, artifactDir, node, nodeDef: def,
+          provider, prompt, workspace: nodeWorkspace, artifactDir, node, nodeDef: effectiveDef,
+          ...(requested.model !== undefined ? { model: requested.model } : {}),
+          ...(requested.effort !== undefined ? { effort: requested.effort } : {}),
           attempt, goal: run.goal, signal: controller.signal, settings: this.settings, registry: this.registry,
           onStdout: (chunk) => onChunk(chunk, false), onStderr: (chunk) => onChunk(chunk, true),
           onActivity, onSpawn: onActivity, resumeSessionId: resumableSessionId,
@@ -1192,11 +1914,18 @@ export class OrchestratorEngine {
       node.output = clip(redactSecrets(stripAnsi(result.text ?? '')), MAX_OUTPUT);
       node.stderr = clip(redactSecrets(stripAnsi(result.stderr ?? '')), MAX_ERROR);
       node.provider = result.provider ?? node.provider;
-      node.model = result.model ?? '';
+      node.model = result.model ?? result.applied?.model ?? '';
+      if (result.requested !== undefined) node.requested = result.requested;
+      if (result.applied !== undefined) node.applied = result.applied;
+      node.degradation = Array.isArray(result.degradation) ? result.degradation : [];
+      node.effort = result.applied?.effort ?? node.effort ?? '';
       node.usage = result.usage ?? null;
       if (result.sessionId) {
         node.sessionId = result.sessionId;
         node.sessionProvider = node.provider;
+        const requestedNow = this._resolveNodeExecution(run, def);
+        node.sessionModel = requestedNow.model ?? '';
+        node.sessionEffort = requestedNow.effort ?? '';
       }
       const usage = normalizeUsage(result.usage, node.prompt ?? '', result.text ?? '');
       run.metrics ??= emptyMetrics();
@@ -1281,6 +2010,10 @@ export class OrchestratorEngine {
         history.structuredResult = parsed;
         if (parsed) history.verdict = parsed.verdict;
       }
+      this._appendAttempt(run, def, node, attempt, {
+        status: 'succeeded', endedAt: ended, startedAt: node.startedAt,
+        error: '', evidence: clip(node.output ?? '', 1600),
+      });
       run.updatedAt = ended;
       this._pushEvent(run, 'node/succeeded', `节点完成：${def.title}`, {
         nodeId, attempt, data: { provider: node.provider, durationMs: node.durationMs, artifacts: node.artifacts.length, ...(parsed ? { verdict: parsed.verdict, route: node.route } : {}) },
@@ -1317,7 +2050,8 @@ export class OrchestratorEngine {
         history.error = clip(message, 2000);
         history.durationMs = Math.max(0, ended - (history.startedAt ?? ended));
       }
-      if (node.attempt < maxAttempts && !this.disposed) {
+      const willRetry = node.attempt < maxAttempts && !this.disposed;
+      if (willRetry) {
         node.status = 'pending';
         node.lastError = clip(message, 2000);
         delete node.endedAt;
@@ -1329,6 +2063,7 @@ export class OrchestratorEngine {
       } else {
         node.status = 'failed';
         node.error = message;
+        node.errorCode = typeof error?.code === 'string' ? error.code : 'UNKNOWN_ERROR';
         node.endedAt = ended;
         node.durationMs = Math.max(0, ended - (node.startedAt ?? ended));
         if (history && history.status === 'running') history.status = 'failed';
@@ -1337,6 +2072,11 @@ export class OrchestratorEngine {
           nodeId, attempt, data: { error: clip(message, 1200) },
         });
       }
+      this._appendAttempt(run, def, node, attempt, {
+        status: willRetry ? 'retrying' : 'failed', endedAt: ended, startedAt: node.startedAt,
+        error: clip(message, 2000), exitCode: node.exitCode,
+        evidence: clip(redactSecrets(stripAnsi(error?.stderr || error?.rawStdout || node.output || '')), 1600),
+      });
       // Preserve an unmerged failed attempt only on its private branch.
       await this.workspaces.finishNode(run, def, { failed: true }).catch(() => null);
       await this._persistRun(run);
@@ -1533,7 +2273,9 @@ export class OrchestratorEngine {
       throw new LoopAutoGoError('该人工关口当前不在待审核状态', { code: 'GATE_NOT_PENDING', status: 409 });
     }
     const at = this.now();
+    const actor = normalizeActor(options?.actor);
     node.gate = { ...node.gate, status: 'approved', decidedAt: at, decidedBy: 'user', comment: clean,
+      actor, source: actor.kind,
       ...(Array.isArray(options?.checkedItems) ? { checkedItems: [...new Set(options.checkedItems.map(String))] } : {}) };
     node.status = 'succeeded';
     node.endedAt = at;
@@ -1547,20 +2289,25 @@ export class OrchestratorEngine {
     }
     run.gateHistory ??= [];
     run.gateHistory.push({ gateId: nodeId, gateTitle: def.title, decision: 'approved', comment: clean, at, attempt: node.attempt,
+      actor, source: actor.kind,
       ...(Array.isArray(node.gate.checkedItems) ? { checkedItems: node.gate.checkedItems } : {}) });
     run.updatedAt = at;
     this._pushEvent(run, 'gate/approved', `人工审核通过：${def.title}${clean ? `（${clip(clean, 120)}）` : ''}`, { nodeId, attempt: node.attempt });
     await this._persistRun(run);
+    await this._audit('gate.approved', {
+      runId: run.id, actor,
+      details: { nodeId, attempt: node.attempt, checkedItems: node.gate.checkedItems ?? [] },
+    });
     if (!this.disposed) queueMicrotask(() => this._tick(run.id));
     return structuredClone(run);
   }
 
-  async rejectGate(runId, nodeId, { targetNodeId, comment } = {}) {
+  async rejectGate(runId, nodeId, { targetNodeId, comment, actor } = {}) {
     await this.ready;
-    return this._withGateLock(runId, () => this._rejectGateLocked(runId, nodeId, { targetNodeId, comment }));
+    return this._withGateLock(runId, () => this._rejectGateLocked(runId, nodeId, { targetNodeId, comment, actor }));
   }
 
-  async _rejectGateLocked(runId, nodeId, { targetNodeId, comment } = {}) {
+  async _rejectGateLocked(runId, nodeId, { targetNodeId, comment, actor: requestedActor } = {}) {
     const run = this.runs.get(runId);
     if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
     const clean = sanitizeComment(comment);
@@ -1592,6 +2339,7 @@ export class OrchestratorEngine {
       });
     }
     const at = this.now();
+    const actor = normalizeActor(requestedActor);
     if (run.workspaceInfo?.available) {
       try {
         await this.workspaces.rewindToNode(run, target, resetIds);
@@ -1602,7 +2350,8 @@ export class OrchestratorEngine {
       }
     }
     run.gateHistory ??= [];
-    run.gateHistory.push({ gateId: nodeId, gateTitle: def.title, decision: 'rejected', comment: clean, targetNodeId: target, at, attempt: node.attempt });
+    run.gateHistory.push({ gateId: nodeId, gateTitle: def.title, decision: 'rejected', comment: clean, targetNodeId: target, at, attempt: node.attempt,
+      actor, source: actor.kind });
     run.reworkFeedback ??= {};
     run.reworkFeedback[target] ??= [];
     run.reworkFeedback[target].push({ from: nodeId, fromTitle: def.title, comment: clean, at, round: run.reworkFeedback[target].length + 1 });
@@ -1626,6 +2375,9 @@ export class OrchestratorEngine {
       nodeId, attempt: node.attempt, data: { targetNodeId: target, resetNodes: [...resetIds] },
     });
     await this._persistRun(run);
+    await this._audit('gate.rejected', {
+      runId: run.id, actor, details: { nodeId, attempt: node.attempt, targetNodeId: target, resetNodeIds: [...resetIds] },
+    });
     if (!this.disposed) queueMicrotask(() => this._tick(run.id));
     return structuredClone(run);
   }
@@ -1634,6 +2386,41 @@ export class OrchestratorEngine {
     for (const artifact of run.artifacts) {
       if (artifact.nodeId === nodeId && artifact.active !== false) artifact.active = false;
     }
+  }
+
+  async approvalInbox({ status = 'pending' } = {}) {
+    await this.ready;
+    if (!['pending', 'all'].includes(status)) {
+      throw new LoopAutoGoError('审批收件箱 status 仅支持 pending 或 all', { code: 'INVALID_QUERY', status: 400 });
+    }
+    const at = this.now();
+    const items = [];
+    for (const run of this.runs.values()) {
+      for (const [nodeId, node] of Object.entries(run.nodes ?? {})) {
+        if (node.status !== 'waiting_approval' || node.gate?.status !== 'pending') continue;
+        const def = run.workflow?.nodes?.find((item) => item.id === nodeId);
+        if (!def || def.type !== 'human_gate') continue;
+        const createdAt = node.gate.createdAt ?? node.startedAt ?? run.updatedAt;
+        const upstreamWrites = [...ancestorsOf(nodeId, new Map(run.workflow.nodes.map((item) => [item.id, item]))) ]
+          .filter((id) => run.workflow.nodes.find((item) => item.id === id)?.workspaceAccess === 'write');
+        const reasons = [];
+        if (run.workflow?.policy?.allowScripts) reasons.push('工作流允许脚本节点');
+        if (upstreamWrites.length) reasons.push('上游节点可写入工作区');
+        if (run.workspaceInfo?.mode === 'shared') reasons.push('使用共享工作区');
+        items.push({
+          runId: run.id, nodeId, attempt: node.attempt ?? node.gate.attempt,
+          runTitle: run.title, nodeTitle: def.title, goal: run.goal,
+          runStatus: run.status, archived: Boolean(run.archivedAt),
+          createdAt, waitingMs: Math.max(0, at - createdAt),
+          checklist: Array.isArray(def.checklist) ? [...def.checklist] : [],
+          requireComment: def.requireComment === true, requireChecklist: def.requireChecklist === true,
+          risk: { level: reasons.length ? 'elevated' : 'normal', reasons },
+          artifactIds: activeArtifactsForRun(run, nodeId).map((artifact) => artifact.id),
+        });
+      }
+    }
+    items.sort((a, b) => a.createdAt - b.createdAt || a.runId.localeCompare(b.runId));
+    return { items, total: items.length, serverTime: at };
   }
 
   // ---------------------------------------------------------------------
@@ -1760,7 +2547,9 @@ export class OrchestratorEngine {
   async _finalizeRunLocked(run) {
     const at = this.now();
     if (run.workspaceInfo?.available) {
-      const finalized = await this.workspaces.finalizeRun(run).catch((error) => ({ merged: false, reason: error?.message ?? String(error) }));
+      const finalized = this.settings.delivery?.mode === 'github'
+        ? { merged: false, skipped: true, reason: 'GitHub 交付模式保留集成提交，等待显式交付；不自动快进原分支' }
+        : await this.workspaces.finalizeRun(run).catch((error) => ({ merged: false, reason: error?.message ?? String(error) }));
       run.workspaceInfo.finalized = finalized;
       this._pushEvent(run, 'workspace/finalized', finalized.merged
         ? `集成结果已并入原工作区分支${finalized.noChanges ? '（与基线一致）' : `：${finalized.commit.slice(0, 12)}`}`
@@ -1864,6 +2653,27 @@ export class OrchestratorEngine {
     run.updatedAt = at;
     this._pushEvent(run, 'report/generated', '最终交付报告已生成');
     this._pushEvent(run, 'run/succeeded', `运行成功：${run.title}`);
+  }
+
+  async getNodeLog(runId, nodeId) {
+    await this.ready;
+    const run = this.runs.get(requireId(runId, 'runId'));
+    if (!run) throw new LoopAutoGoError(`找不到运行：${runId}`, { code: 'RUN_NOT_FOUND', status: 404 });
+    const node = run.nodes?.[requireId(nodeId, 'nodeId')];
+    if (!node) throw new LoopAutoGoError(`找不到节点：${nodeId}`, { code: 'NODE_NOT_FOUND', status: 404 });
+    const parts = [];
+    if (node.output) parts.push(node.output);
+    if (node.stderr) parts.push(`[stderr]\n${node.stderr}`);
+    // A running node has no final output yet; expose only its bounded live
+    // tail. Never read arbitrary files or spawn a provider for this view.
+    if (!parts.length && node.liveLog) parts.push(node.liveLog);
+    const raw = redactSecrets(stripAnsi(parts.join('\n\n')));
+    const bytes = Buffer.byteLength(raw, 'utf8');
+    const limit = 120 * 1024;
+    return {
+      runId: run.id, nodeId, attempt: node.attempt ?? 0, status: node.status,
+      text: clip(raw, limit), bytes, truncated: bytes > limit,
+    };
   }
 
   async readArtifact(runId, artifactId) {
@@ -2024,7 +2834,34 @@ export function runSummary(run) {
     usage: run.metrics?.tokens ?? { input: 0, output: 0, total: 0 },
     artifactCount: (run.artifacts ?? []).filter((artifact) => artifact.active !== false).length,
     source: run.source,
+    ...(run.archivedAt ? { archivedAt: run.archivedAt } : {}),
+    ...(run.pinned === true ? { pinned: true } : {}),
   };
+}
+
+/**
+ * Read-only presentation DTO. Derived failure summaries are never persisted
+ * over the raw error and evidence, which remain the source of truth.
+ */
+function presentRun(run) {
+  const clone = structuredClone(run);
+  let first = null;
+  for (const [nodeId, node] of Object.entries(clone.nodes ?? {})) {
+    if (node?.status !== 'failed') continue;
+    const summary = buildFailureSummary({
+      error: {
+        name: 'NodeFailure', code: node.errorCode ?? '', message: node.error ?? '节点失败',
+        ...(node.stderr ? { stderr: node.stderr } : {}),
+        ...(Number.isInteger(node.exitCode) ? { exitCode: node.exitCode } : {}),
+      },
+      node: { ...node, id: nodeId },
+      run: clone,
+    });
+    node.failureSummary = summary;
+    first ??= summary;
+  }
+  if (first) clone.failureSummary = first;
+  return clone;
 }
 
 function collectPendingGates(runs) {
@@ -2040,6 +2877,36 @@ function collectPendingGates(runs) {
 
 function activeArtifactsForRun(run, nodeId) {
   return (run.artifacts ?? []).filter((artifact) => artifact.nodeId === nodeId && artifact.active !== false);
+}
+
+function requireId(value, field) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new LoopAutoGoError(`${field} 必须是非空字符串`, { code: 'BAD_REQUEST', status: 400 });
+  }
+  return value.trim();
+}
+
+function normalizeActor(value) {
+  if (value && typeof value === 'object') {
+    if (['host-peer', 'host-user'].includes(value.kind) && value.verified === true) {
+      return {
+        kind: value.kind, principalKind: String(value.principalKind ?? 'unknown').slice(0, 80),
+        peerId: String(value.peerId ?? '').slice(0, 200),
+        ...(typeof value.source === 'string' && value.source ? { source: value.source.slice(0, 120) } : {}),
+        verified: true,
+      };
+    }
+    if (value.kind === 'unverified-local') return { kind: 'unverified-local', verified: false };
+  }
+  return { kind: 'unverified-local', verified: false };
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
 }
 
 function sanitizeComment(comment) {

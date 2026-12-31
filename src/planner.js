@@ -138,6 +138,11 @@ export function generatePlanFromBrief(input = {}, settingsInput = DEFAULT_SETTIN
   };
   const source = makeSource(input, conversation);
   const nodes = buildBuiltinTemplateNodes(templateId, { provider, includeApproval });
+  const executionInput = input.execution && typeof input.execution === 'object' && !Array.isArray(input.execution)
+    ? { ...input.execution } : {};
+  if (typeof input.model === 'string' && input.model.trim()) executionInput.model = input.model.trim();
+  if (typeof input.effort === 'string' && input.effort.trim()) executionInput.effort = input.effort.trim();
+  const execution = Object.keys(executionInput).length > 0 ? executionInput : undefined;
   return validateWorkflow({
     title,
     goal: effectiveGoal,
@@ -148,6 +153,7 @@ export function generatePlanFromBrief(input = {}, settingsInput = DEFAULT_SETTIN
     policy,
     nodes,
     edges: [],
+    ...(execution ? { execution } : {}),
   }, { settings, partial: true });
 }
 
@@ -416,6 +422,14 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
       })(),
     };
     if (isAgent) normalized.provider = provider;
+    if (isAgent && raw.model !== undefined && raw.model !== null && raw.model !== '') {
+      normalized.model = clean(raw.model, `节点 ${id} 的 model`, 160);
+      if (!normalized.model) throw invalid(`节点 ${id} 的 model 不能为空`);
+    }
+    if (isAgent && raw.effort !== undefined && raw.effort !== null && raw.effort !== '') {
+      normalized.effort = clean(raw.effort, `节点 ${id} 的 effort`, 40);
+      if (!normalized.effort) throw invalid(`节点 ${id} 的 effort 不能为空`);
+    }
     if (raw.type === 'script') normalized.command = command;
     if (Number.isInteger(raw.maxAttempts)) {
       if (raw.maxAttempts < 1 || raw.maxAttempts > 5) throw invalid(`节点 ${id} 的 maxAttempts 必须在 1–5 之间`);
@@ -570,6 +584,25 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
     ...(input.source?.sessionId ? { sessionId: String(input.source.sessionId).slice(0, 200) } : {}),
     ...(input.source?.excerpt ? { excerpt: String(input.source.excerpt).slice(0, 2400) } : {}),
   };
+  let execution;
+  if (input.execution !== undefined) {
+    if (!input.execution || typeof input.execution !== 'object' || Array.isArray(input.execution)) {
+      throw invalid('execution 必须是对象');
+    }
+    execution = {};
+    if (input.execution.provider !== undefined) {
+      if (!PROVIDERS.has(input.execution.provider)) throw invalid('execution.provider 无效');
+      execution.provider = input.execution.provider;
+    }
+    if (input.execution.model !== undefined) {
+      execution.model = clean(input.execution.model, 'execution.model', 160);
+      if (!execution.model) throw invalid('execution.model 不能为空');
+    }
+    if (input.execution.effort !== undefined) {
+      execution.effort = clean(input.execution.effort, 'execution.effort', 40);
+      if (!execution.effort) throw invalid('execution.effort 不能为空');
+    }
+  }
   return {
     title,
     goal,
@@ -578,6 +611,7 @@ export function validateWorkflow(input, { settings = DEFAULT_SETTINGS, partial =
     source,
     conversationContext: typeof input.conversationContext === 'string' ? input.conversationContext.slice(0, 8000) : '',
     policy,
+    ...(execution ? { execution } : {}),
     nodes: [...nodesById.values()],
     edges,
   };

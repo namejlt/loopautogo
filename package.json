@@ -1,7 +1,7 @@
 {
   "name": "dsh-loopautogo",
-  "version": "0.3.1",
-  "description": "loopautogo: conversation-launched multi-agent R&D orchestration for DeepSeek Harness with worktree isolation, checkpoints, live logs, structured auto-rework, conditional routing, reusable parameterized templates, human gates with evidence checklists and token budgets.",
+  "version": "0.4.0",
+  "description": "loopautogo: conversation-launched multi-agent R&D orchestration for DeepSeek Harness with worktree isolation, live approval inbox, node reruns, reusable presets, optional draft GitHub delivery, query/archive/cleanup and token budgets.",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -15,7 +15,10 @@
     "ai-agents",
     "developer-tools",
     "cli-orchestrator",
-    "workflow-automation"
+    "workflow-automation",
+    "approval-inbox",
+    "presets",
+    "developer-experience"
   ],
   "author": "namejlt",
   "homepage": "https://github.com/namejlt/loopautogo#readme",
@@ -51,13 +54,13 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test --test-reporter=spec test/*.test.js",
+    "test": "node --test --test-reporter=spec --test-concurrency=2 test/*.test.js",
     "check": "node scripts/check-syntax.mjs",
     "market:index": "node scripts/build-market-index.mjs"
   },
   "engines": {
     "node": ">=22",
-    "dsh": "^0.3.0-rc.5"
+    "dsh": "^0.3.0-rc.5 || ^0.4.0-rc.2"
   },
   "dsh": {
     "bundle": {

@@ -190,6 +190,45 @@ export class WorkspaceManager {
     });
   }
 
+  /**
+   * Preserve a writer's old branch and worktree before an explicit rerun.
+   * No reset, force checkout, branch deletion or source-branch mutation occurs.
+   * The archived worktree keeps uncommitted work and the branch keeps commits.
+   */
+  async archiveNodeWorkspace(run, def, token = 'rerun') {
+    const info = run.workspaceInfo;
+    if (!info?.available) return null;
+    return this._serial(async () => {
+      const item = info.worktrees?.[def.id];
+      if (!item || item.access !== 'write' || !item.workspace || !item.branch) return null;
+      const safe = String(token).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'rerun';
+      const archiveBranch = `loopautogo/archive/${crypto.createHash('sha256').update(`${run.id}\0${def.id}\0${item.branch}\0${safe}`).digest('hex').slice(0, 12)}`;
+      const archiveWorkspace = `${item.workspace}-archive-${safe}`;
+      try {
+        await fs.access(archiveWorkspace);
+        throw new Error('归档工作区路径已存在，拒绝覆盖旧证据');
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+      await this._git(info.repoRoot, ['branch', '-m', item.branch, archiveBranch]);
+      try {
+        await this._git(info.repoRoot, ['worktree', 'move', item.workspace, archiveWorkspace]);
+      } catch (error) {
+        // Keep the branch under its archive name even if the filesystem cannot
+        // move the worktree. Never fall back to deleting or resetting it.
+        throw new Error(`无法归档旧写者工作区，重跑已取消：${String(error?.message ?? error).slice(0, 300)}`);
+      }
+      const record = {
+        nodeId: def.id, branch: archiveBranch, workspace: archiveWorkspace,
+        previousBranch: item.branch, at: Date.now(), reason: 'node-rerun',
+      };
+      info.archivedWorktrees ??= [];
+      info.archivedWorktrees.push(record);
+      delete info.worktrees[def.id];
+      return record;
+    });
+  }
+
   /** Commit a writer's files, then merge them into integration under the lock. */
   async finishNode(run, def, { failed = false } = {}) {
     const info = run.workspaceInfo;

@@ -1,12 +1,14 @@
 # loopautogo
 
-[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-%5E0.3.0--rc.5-2563eb)](https://github.com/namejlt/loopautogo#dsh-安装与发现)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.3.1%20%7C%200.4.0--rc.2-2563eb)](docs/COMPATIBILITY.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0d9488.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.3.1-7c3aed)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.0-7c3aed)](CHANGELOG.md)
 
 > 把 DeepSeek 对话变成可隔离并行、可人工审核、可自动返工、可恢复的持续研发交付流程。
 
-`loopautogo` 是 DeepSeek Harness（DSH）原生本地 bundle，当前版本 **0.3.1**。
+`loopautogo` 是 DeepSeek Harness（DSH）原生本地 bundle，当前版本 **0.4.0**。同一安装包声明兼容
+DSH `^0.3.0-rc.5 || ^0.4.0-rc.2`：0.3.1 的既有行为保留，0.4.0-rc.2 为本轮实际加载、页面与 RPC 验收宿主
+（见 [COMPATIBILITY.md](docs/COMPATIBILITY.md)）。
 产品名、工具名与界面入口保持 `loopautogo`；npm 包名遵循 DSH 生态常见的 `dsh-` 前缀，使用
 **`dsh-loopautogo`**（仓库仍为 `namejlt/loopautogo`）。这样在 npm/Git 安装和插件列表中能直接被
 识别为 DSH 插件，又不改变用户已经熟悉的工具与界面名称。
@@ -26,6 +28,112 @@
 真实运行证据、已知限制与逐项闭环见 [VALIDATION.md](docs/VALIDATION.md) 和
 [PRODUCTION_AUDIT.md](docs/PRODUCTION_AUDIT.md)。当前定位是**单用户、本地、可控仓库**的生产试点；
 不把 Git worktree、同机进程或本地 JSON 持久化宣称为企业多租户或安全沙箱。
+
+## 0.4.0 效率与交付
+
+### 模型 / Effort、模板参数与启动预设
+
+- 创建计划时可填模板声明的参数（UI 仅提交当前模板声明的变量；RPC `generatePlan.variables`，工具
+  `plan_from_conversation.variables`）。模板参数、版本与单次替换规则沿用 0.3.0。
+- 创建弹窗可填每计划的 **模型（可选）** 与 **Effort（可选）**（输入框；也可用 RPC `generatePlan.model` /
+  `generatePlan.effort`），冻结在 `workflow.execution`，优先级为
+  节点 `provider/model/effort` > 计划 `execution` > 设置中的 provider 模型 > 适配器默认。
+  能力来自各 provider 的 `capabilities`（随 `state.providers` 返回）：显式请求未声明的模型/Effort 会在
+  执行或重跑前以 `MODEL_UNSUPPORTED` / `EFFORT_UNSUPPORTED` 拒绝，不假装已传递。
+  `mock` 为 freeform 模型与 Effort，并在结果中回显 requested/applied；`claude-code` 声明 Effort
+  `low|medium|high|xhigh|max`；`codex` / `opencode` 只声明 freeform 模型；`dsh` 走 profile 路由，
+  **不接受显式模型或 Effort**（历史设置里的 DSH `model` 仍可加载并记录降级，不改写你的设置文件）。
+- 设置页可把已有计划/运行保存为 **启动预设**（名称必填，最多 50 个，存 `presets.json`）。预设冻结 workflow，
+  不保存输出、节点状态、凭据或源对象引用；启动时重新校验工作流与工作目录。
+  **“使用预设”只生成新的草稿计划（`draft:true`），不会自动启动**；需要再显式开始。
+  “复制为草稿计划”（`duplicatePlan` / `duplicateRun`）同样只产生未启动的新计划，不复制节点状态。
+  启动预设与复制在 RPC 中，模型工具没有这些动作。
+
+### 节点重跑：先预览、再确认
+
+- 仅管理页 / 同源 RPC：`previewNodeRerun` → `rerunNode`。只允许 **agent 节点**；运行仍有控制权或处于
+  不可重跑状态、存在待决人工 gate 时拒绝（`RUN_ACTIVE` / `PENDING_GATE` / `RUN_NOT_RERUNNABLE`）。
+- `changes` 只接受 `instructions`（1–30000 字符）、`provider`、`model`、`effort`（空串或 `null` 表示清空），
+  其他字段 `INVALID_RERUN_CHANGES`。预览返回 `previewId`、`resetNodeIds`（目标及其全部下游）、
+  `affectedNodes`、`retainedNodes`（不受影响、保留的节点）、`invalidatedApprovals`、
+  `writeSideEffects:{requiresConfirmation,reasons}` 与 `expiresAt`。
+- 预览凭证只存内存、**5 分钟有效、单次使用**，确认时必须提交同一 `runId/nodeId/changes` 与 `previewId`，
+  否则 `RERUN_PREVIEW_INVALID`。涉及写节点、脚本或共享工作区时 `requiresConfirmation` 为真，须显式
+  `confirmed:true`，否则 `RERUN_CONFIRM_REQUIRED`，UI 在确认前展示“副作用确认”。
+- 确认后是一次**新 attempt**：重置范围为预览列出的下游闭包；旧产物保留为只读历史（标
+  `active:false` / `inactiveReason:"node-rerun"`，不删除），旧节点历史尝试可见；待决审批被作废而不会自动通过，
+  下游人工 gate 必须重新走审批；模型/Effort 变化清除旧会话绑定。写节点的旧分支在复用前归档保留，
+  不回滚源分支或用户提交；旧改动与外部副作用**不会被撤销**。预算不重置。
+
+### 只读预检与结构化失败摘要
+
+- 预检入口 **只针对已有草稿/计划**：UI 在生成草稿后调用 `preflightPlan({planId})`；没有草稿时提示先生成草稿。
+  预检只读，不调用模型、不写工作区：检查工作目录、Git 仓库/分支/HEAD/未提交改动/锁文件/未完成操作、
+  执行器是否安装并启用、显式模型/Effort 能力、Token 预算与超时；`dirty`、锁文件等是**警告**而非新增阻断。
+- 真正启动（`startRun`）时把预检结果保存到 `run.preflight`，不通过则保留原始错误。
+- 节点失败时生成结构化 `failureSummary`（`schemaVersion:1`）：`kind/code/category/title/reason`、
+  `retry:{scope,retryable}`、`evidence:{nodeId,attempt,provider,model,effort,exitCode,durationMs,artifactIds}`、
+  `suggestions:[{code,label}]`，原始错误与产物不被替换；运行级也保存首个失败摘要。UI 展示原因、影响、
+  建议与重跑范围，可一键进入节点重跑预览。
+
+### 审批收件箱与页面存活期通知
+
+- `approvalInbox({status:'pending'|'all'})` 从权威 run 派生所有待审人工关口：运行/节点标题、等待毫秒
+  `waitingMs`、检查清单、`requireComment/requireChecklist`、产物入口与风险
+  （`elevated`：工作流允许脚本、上游存在写节点、或使用共享工作区；否则 `normal`）。
+  归档不隐藏收件箱；**不提供批量批准**，实际批准仍走 `approveGate` 原路径。
+- 页面内收件箱持续更新；设置中的浏览器通知默认关闭，只有用户点击启用并授权后才生效，且**仅在页面存活、
+  轮询检测到新的待审关口时**发浏览器 `Notification`。没有 Service Worker、后台推送或离页送达承诺；
+  权限被拒时页面内收件箱仍更新。
+
+### 交付、历史与清理
+
+- 交付默认 **`local`**，不调用 `git push`/`gh`，沿用本地快进。只有显式把交付设置改为 `github`
+  并在 UI 点“交付”或调用 RPC `deliverRun` 才走 GitHub 路径；模型工具没有推送/交付动作。
+  GitHub 模式成功终局保留集成分支、**不自动快进原分支**；交付仅对 `succeeded` 运行可用。
+- GitHub 交付把集成提交推到 `loopautogo/<runId>`（仅普通 `git push`，非 force）；`createDraftPr`
+  默认 true 时用 `gh pr create --draft` 创建**草稿** PR，重复调用按运行标记复用已有 PR，不重复创建。
+  命令白名单拒绝 `--force`/`--force-*`/`--delete`/`--mirror`/`--admin`/`--auto` 等，不自动 ready、
+  不自动合并，也不执行 `gh pr merge`；“刷新交付状态”（`refreshDelivery`）只读查询 PR/审阅/CI，
+  失败只降级 `run.delivery.refresh`，不改变 run 的 `succeeded`。
+- `createIssue` 默认 false；创建交付 Issue 只是**显式**操作（UI 按钮 / RPC `createDeliveryIssue`），
+  `deliverRun` 从不顺带创建；按运行标记查找并复用已有 Issue。
+- 交付是旁路：成功或失败只更新 `run.delivery`（`disabled|succeeded|failed|degraded`）与原因，**不修改
+  run 状态、提交、产物或证据**；缺 `gh`/未登录/remote 不可用等写入原因码，不删除本地提交与报告。
+  配置中没有 Token/密码/私钥字段；不负责 GitHub 登录。本轮仅以 fake runner 自动化验证，未对真实远端写入。
+- 历史查询 `queryRuns({q,status,archived,limit,cursor})`（`limit` 1–100，默认 20）返回摘要（含
+  `archivedAt`/`pinned`）与 keyset `nextCursor/hasMore/total`；UI 支持搜索、状态/归档筛选与“加载更多”。
+  `archiveRun`/`restoreRun`/`pinRun` 只改归档或置顶元数据，
+  不改运行状态、不隐藏待审。
+- 历史清理分两步：`previewCleanup({olderThanDays,keepPinned})` 只读列出候选（默认 30 天、保留置顶），
+  排除非终态、仍受控、有待决 gate、置顶或未到期的运行，返回候选 ID、可释放字节与确认 token；
+  `cleanupRuns({candidateIds,confirmToken})` 必须带该 token（5 分钟有效、单次使用），逐个复核后删除仍合格者，
+  返回 `deleted` 与 `skipped[{id,reason}]`。**不会自动清理**；删除运行不删除审计日志。
+
+### 节点日志、审计、扩展与 DSH 投影
+
+- 节点面板按需“加载节点日志”（`getNodeLog`）：返回当前输出与 stderr，运行中仅有界 `liveLog`，
+  脱敏并去除 ANSI，最多读取 120 KiB（超出截断并给出原始字节数），不读任意文件、不启动模型、不重复轮询。
+- **审计**：`gate.approved`、`gate.rejected`、`node.rerun`、`run.cleanup`、`delivery.*` 追加写入
+  `$DSH_HOME/loopautogo/audit/YYYY-MM-DD.jsonl`，每条带 `previousHash/hash` 哈希链；敏感键替为
+  `[REDACTED]`，prompt/输出/正文等大字段不落审计，`details` 超长截断。批准人身份来自 DSH admission
+  而非请求体（`host-peer` 可验证；旧本地通道标 `unverified-local`），`decidedBy:"user"` 只是兼容标签。
+  本地哈希链不是外部不可抵赖存证，有文件写权限者仍可重写整条链。
+- **扩展接口**：`src/extensions.js` 提供受信任进程内 `ExtensionRegistry`（`provider` / `notifier` /
+  `artifactCollector`），校验 ID、保留名、重复注册、允许字段与函数类型，`notifyAll/collectAll` 隔离单个
+  扩展的错误。它**不接受字符串/URL/模块路径加载代码**，没有 RPC 或工具入口，当前是代码级/可测试边界，
+  不是第三方扩展市场。
+- **DSH 投影**：`src/dsh-projection.js` 的纯函数 `projectRunForDsh(run)` 把 run 投影为深冻结只读 DTO
+  （`schemaVersion:1`、`readOnly:true`、进度、节点摘要、待决 gate、产物相对链接、失败摘要可选），
+  丢弃 prompt/instructions/输出/事件/绝对路径/凭据。它不写 `ctx.jobs`、不追加 Session 事件、不接收取消，
+  当前仅库与测试可用，未接入页面或原生 Job。**run store 是唯一事实源**，双写 Job/Session 会漂移并产生
+  插件控制之外的取消路径，所以本版不做双写。
+
+默认关闭/显式启用清单：交付 `mode=local`、`createIssue=false`、`watchChecks=false`（仅保存的开关）、
+浏览器通知关闭、清理不自动执行、GitHub 交付不使用 force、不自动合并、不自动创建 Issue；模型工具仍无
+approve/reject、重跑、预设、推送或清理动作。
+
+完整设计与边界见 [DESIGN.md](docs/DESIGN.md)，实测见 [VALIDATION.md](docs/VALIDATION.md)。
 
 ## 0.3.1 生产加固
 
@@ -150,7 +258,8 @@ Agent 节点最终回复可附一个 `loopautogo-result` 代码块：
 
 ## 安装与发现
 
-环境：DeepSeek Harness `0.3.0-rc.5`（`^0.3.0-rc.5`）、Node.js 22+。无第三方运行时依赖、无构建步骤。
+环境：DeepSeek Harness `0.4.0-rc.2`（本轮验收宿主）或 0.3 系列 `^0.3.0-rc.5`（兼容范围与已验证边界见
+[COMPATIBILITY.md](docs/COMPATIBILITY.md)）、Node.js 22+。无第三方运行时依赖、无构建步骤。
 
 - **包名** `dsh-loopautogo`；**显示名/工具名/页面 key** `loopautogo`。
 - **清单**：`package.json` 的 `dsh.bundle.patch`、`dsh.client`、`engines.dsh`；`cordis.patch.yml`
@@ -169,16 +278,23 @@ git+https://github.com/namejlt/loopautogo.git
 `install_bundle`，`target` 传仓库目录或索引固定 Git 目标。当前安装行显示 `include:loopautogo`，
 包依赖名 `dsh-loopautogo`。
 
-数据目录保持 `$DSH_HOME/loopautogo`（产品名）；已存在的 0.2.x 设置与运行自动兼容，新字段采用默认值。
-用户已保存的旧设置不会被静默改写；新安装默认节点超时为 1,800 秒。
+数据目录保持 `$DSH_HOME/loopautogo`（产品名）；已存在的 0.2.x/0.3.x 设置、模板、计划与运行可继续加载，
+新字段采用默认值。用户已保存的旧设置不会被静默改写；新安装默认节点超时为 1,800 秒。升级与回滚步骤见
+[UPGRADING.md](docs/UPGRADING.md)。
 
 ## 快速使用
 
 1. 在 DSH 对话中讨论需求，点击 **生成编排** 或让 Agent 调用 `loopautogo` 工具。
 2. 在创建弹窗选模板、执行器、项目目录；复杂任务建议真实 CLI + 已有 Git 仓库。
-3. 在编排台观察实时日志/心跳、并行 DAG、worktree/共享标记、Token、指标。
-4. 停在人工 gate 时检查证据，逐项勾选 requireChecklist 清单，写审批依据并通过或退回。
+   可选填模板参数、模型与 Effort（留空用默认或 profile 路由）；生成草稿后可先点“预检配置”（只读）。
+3. 在编排台观察实时日志/心跳、并行 DAG、worktree/共享标记、Token、指标；节点失败时查看结构化失败摘要，
+   按需“加载节点日志”。
+4. 停在人工 gate 时在审批收件箱/审批卡检查证据，逐项勾选 requireChecklist 清单，写审批依据并通过或退回。
+   可在页面启用浏览器通知（仅页面存活期间、需授权）。
 5. 成功后查看/下载 `FINAL_REPORT.md`、节点契约产物；需要排障时复制脱敏诊断。
+   需要重试某节点时先“重跑此节点”预览受影响下游与副作用，再确认；旧 attempt 只读保留。
+6. 可在设置中把计划/运行保存为启动预设，用“使用预设”生成新草稿；历史页可查询/归档/置顶，
+   “清理历史”先预览候选再确认。交付默认仅本地，GitHub 草稿 PR 需显式配置并点击交付。
 
 ### 10 个内置模板
 
@@ -231,8 +347,17 @@ git+https://github.com/namejlt/loopautogo.git
 | `autoResumeInterrupted` | false | Host 重启后默认 paused 等待用户；true 自动续跑 |
 | `defaultWorkspace` | 空 | 绝对路径；UI 不自动使用主进程 cwd（例如 DSH profile 目录） |
 | `mockDelayMs` | 120 | 0–10000；mock 延迟仅演示/验收 |
+| `notifications.browser` | false | 页面存活期浏览器通知；需用户在页面点击授权，不承诺离页送达 |
+| `notifications.sound` | false | 设置结构中保留的开关；当前页面未接入声音播放 |
+| `delivery.mode` | `local` | `local` 或 `github`；默认不调用 git push/gh |
+| `delivery.remote` | `origin` | GitHub 交付使用的远端名称，校验为安全名称 |
+| `delivery.createDraftPr` | true | GitHub 模式下创建/复用草稿 PR；不自动 ready/合并 |
+| `delivery.createIssue` | false | 是否允许显式创建交付 Issue；`deliverRun` 从不隐式创建 |
+| `delivery.watchChecks` | false | 仅保存的开关；CI 状态只通过显式“刷新交付状态”只读查询 |
 
 执行器可单独启用、覆盖 native 可执行文件、模型、权限模式；设置保存到 `$DSH_HOME/loopautogo/settings.json`。
+每计划/节点的模型与 Effort 受 provider 声明的 `capabilities` 校验；`dsh` provider 的显式模型/Effort 会被拒绝。
+交付设置只保存上面列出的模式、远端名与布尔开关，不保存 Token、密码或私钥。
 
 ## 数据布局
 
@@ -240,8 +365,10 @@ git+https://github.com/namejlt/loopautogo.git
 $DSH_HOME/loopautogo/
 ├─ settings.json
 ├─ templates.json                 # 自定义模板含 version 与 params schema
+├─ presets.json                    # 启动预设（冻结 workflow，不含输出/状态/凭据）
 ├─ plans/<planId>.json
 ├─ runs/<runId>.json              # 完整 workflow、节点、事件、metrics、diagnostics、checkpoints
+├─ audit/YYYY-MM-DD.jsonl          # 追加式操作审计，previousHash/hash 哈希链；删除 run 不删除审计
 ├─ worktrees/                     # Git 隔离分支的集成与节点 worktree（成功后清理）
 └─ artifacts/<runId>/<nodeId>/attempt-N/  # contract 产物、stdout、stderr、Git diff/status
    └─ final/FINAL_REPORT.md       # 最终交付报告（含审核记录、自动返工、checkpoint 证据）
@@ -255,25 +382,37 @@ $DSH_HOME/loopautogo/
 ## 安全边界
 
 - **审批仅用户**：没有工具 action、没有 control op 能审批；requireComment 与 requireChecklist 由引擎强制。
+- **新增能力仍只在管理页同源 RPC**：预设、重跑、预检、历史清理、交付动作均不在模型工具 action 中；
+  扩展注册不接受 RPC/工具/字符串代码加载。
 - **RPC**：同源 `POST /api/loopautogo/rpc`，DSH admission + 回环 + Host/Origin 同源 + 非 cross-site +
-  `x-loopautogo:1` + 512 KiB 上限；非回环远程访问拒绝。
+  `x-loopautogo:1` + 512 KiB 上限；非回环远程访问拒绝。批准/重跑/交付/清理的 actor 由 admission 给出，
+  请求体中的 `actor`/`decidedBy` 被忽略；旧本地通道标 `unverified-local`，不能冒充可验证的 DSH peer。
 - **取消**：自建进程树终止并确认收尾，仍有 controller 时拒绝 retry/delete，防止旧进程写新产物目录。
 - **恢复/删除**：重载保留待审核和暂停状态；显式删除会清理该 run 自有 worktree/分支与产物（包括成功但
   未合入的私有结果），不删除原项目；清理失败则保留记录并返回错误供重试。
 - **预算 pause 不隐藏人工关口**：预算耗尽仍打开 ready gate；只有继续调度自动节点前才暂停。
+- **重跑不回滚外部世界**：只撤销插件自己的待审记录并把旧产物降为历史；源分支、用户提交、外部副作用不撤销，
+  有写者/脚本/共享工作区时需额外确认，重置后的 gate 不自动通过。
+- **交付安全边界**：默认 `local`；GitHub 模式仅显式触发、仅 `succeeded` 运行、仅普通推送与草稿 PR/显式 Issue，
+  命令参数白名单拒绝 force/delete/admin/auto 等；交付失败只写 `run.delivery`，不改变 run 成功或删除本地证据。
+  真实 GitHub 认证、远端分支保护与组织策略不在插件内验证或绕过。
+- **清理与审计**：清理必须预览 + 确认 token、只删仍合格候选、不自动执行；审计本地脱敏并链式哈希，
+  不是防篡改外部存证，也不替代仓库/主机级访问控制。
 
 ## 开发与验证
 
 ```powershell
-node scripts/check-syntax.mjs
-node --test --test-reporter=spec test/*.test.js
-node scripts/build-market-index.mjs     # 代码提交后刷新索引
+npm run check                            # 语法检查（含 client.js）
+node --test --test-reporter=dot --test-concurrency=2 test/*.test.js
+npm run market:index                     # 代码提交后刷新索引（见 PUBLISHING.md）
 ```
 
-2026-12-27 0.3.1 自动化：**118 / 118 通过**（测试运行器实测；其中 `v04-hardening.test.js` 26 项），
-详见 [VALIDATION.md](docs/VALIDATION.md)、[PRODUCTION_AUDIT.md](docs/PRODUCTION_AUDIT.md) 与
-[DESIGN.md](docs/DESIGN.md)。
-发布规则见 [PUBLISHING.md](docs/PUBLISHING.md)，变更见 [CHANGELOG.md](CHANGELOG.md)。
+0.4.0 最终实跑 `npm test` 总 **188**、**187 pass / 1 fail**；唯一失败是 `index.json` 仍固定 0.3.1 的
+“当前版本索引”校验，须按 [PUBLISHING.md](docs/PUBLISHING.md) 先提交代码再 `npm run market:index` 重建并
+复测，重建前不宣称全绿。真实 DSH 0.4.0-rc.2 验收仅 mock；详见 [VALIDATION.md](docs/VALIDATION.md)、
+0.3.1 的 [PRODUCTION_AUDIT.md](docs/PRODUCTION_AUDIT.md) 与 [DESIGN.md](docs/DESIGN.md)。
+发布规则见 [PUBLISHING.md](docs/PUBLISHING.md)，变更见 [CHANGELOG.md](CHANGELOG.md)，
+升级/回滚见 [UPGRADING.md](docs/UPGRADING.md)。
 
 ## 已知限制
 
@@ -285,13 +424,18 @@ node scripts/build-market-index.mjs     # 代码提交后刷新索引
   等待仍会持续；需要严格延迟 SLA 或多租户配额时应使用外部队列/租约系统。
 - 并行写节点各自隔离，但合并顺序为完成顺序；存在语义冲突（不同文件但相互依赖）仍由评审/人工发现。
 - 自动返工仅基于结构化 `feedbackTo` 与有限上限；不会代替人工验收，也不会无限循环优化。
-- 定位仍是单机本地编排器：尚未实现跨主机 worker 租约/fencing、外部副作用幂等账本、绑定提交 SHA 的
-  独立合并审批以及多租户强隔离；无人值守运行前应先在目标仓库以小规模、可回滚任务验收。
+- 定位仍是单机本地编排器：尚未实现跨主机 worker 租约/fencing、通用外部副作用幂等账本、绑定提交 SHA 的
+  独立合并审批以及多租户强隔离。GitHub 交付仅按运行标记/idempotent 复用草稿 PR 与 Issue，不覆盖用户仓库中
+  其它自动化；无人值守运行前应先在目标仓库以小规模、可回滚任务验收。
 - **生产使用边界**：无人值守的全自动合并只适合有评审关口、可回滚提交且外部副作用可控的任务；
   需要独立网络/凭据隔离、审计不可抵赖或高可用队列时，不要把本插件直接当作受管执行平面。
 - 未实现多用户/远程执行器/团队配额/知识库/MCP 策略中心/图形化模板画布；当前专注本地持续交付底座。
-- 0.3.1 的真实 DSH UI（4 个只读 mock 节点）和本机真实 Codex 写入/只读验收/引擎关口自动审批均已实测；
-  真实 Codex 的关口审批不是真人操作证据。历史 0.2.1 证据仍保留在验证记录。真实模型只验证了单机小任务，
+  扩展注册与 DSH 只读投影是代码级边界，未接入页面/原生 Job；无第三方扩展市场。
+- 0.4.0 在真实 DSH 0.4.0-rc.2 隔离 profile 的页面/RPC 验收全部使用 **mock 执行器**，未调用真实模型；
+  未做浏览器通知授权与离页送达、真实 GitHub 远端 push/PR/Issue 或真实 `gh` 写操作验收（本机未安装 `gh`，
+  交付仅以 fake runner 测试）。清理只做预览/确认令牌测试与页面入口验证，不代表已在真实用户数据上执行删除。
+- 0.3.1 的真实 DSH UI 与真实本机 Codex 验收（脚本自动调用 `approveGate`，非真人证据）仍是历史证据；
+  0.3.x 兼容范围未在 0.4.0-rc.2 宿主的本次验收中重新做真实模型回归。真实模型只验证过单机小任务，
   生产灰度仍应按仓库控制权限、预算和验收。
 
 ## License

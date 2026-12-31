@@ -24,7 +24,7 @@ export function apply(ctx, config = {}) {
   let connectionContext = ctx;
   if (typeof ctx.inject === 'function') {
     try {
-      ctx.inject(['connection.authentication'], (actx) => {
+      ctx.inject(['connection:authentication'], (actx) => {
         connectionContext = actx;
         actx.effect(() => () => {
           if (connectionContext === actx) connectionContext = ctx;

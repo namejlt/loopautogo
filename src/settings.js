@@ -37,6 +37,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   idleTimeoutSec: 300,
   autoReworkMax: 1,
   maxTokensPerRun: 0,
+  notifications: { browser: false, sound: false },
+  delivery: {
+    mode: 'local', remote: 'origin', createDraftPr: true, createIssue: false, watchChecks: false,
+  },
   providers: {
     'claude-code': { enabled: true, executable: '', model: '', permission: 'acceptEdits' },
     codex: { enabled: true, executable: '', model: '', permission: 'workspace-write' },
@@ -102,6 +106,44 @@ export function validateSettings(input, { base = DEFAULT_SETTINGS } = {}) {
         throw new LoopAutoGoError(`${key} 必须是布尔值`, { code: 'INVALID_SETTINGS' });
       }
       merged[key] = value[key];
+    }
+  }
+  if (value.notifications !== undefined) {
+    if (!value.notifications || typeof value.notifications !== 'object' || Array.isArray(value.notifications)) {
+      throw new LoopAutoGoError('notifications 必须是对象', { code: 'INVALID_SETTINGS' });
+    }
+    for (const key of ['browser', 'sound']) {
+      if (value.notifications[key] === undefined) continue;
+      if (typeof value.notifications[key] !== 'boolean') {
+        throw new LoopAutoGoError(`notifications.${key} 必须是布尔值`, { code: 'INVALID_SETTINGS' });
+      }
+      merged.notifications[key] = value.notifications[key];
+    }
+  }
+  if (value.delivery !== undefined) {
+    const delivery = value.delivery;
+    if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
+      throw new LoopAutoGoError('delivery 必须是对象', { code: 'INVALID_SETTINGS' });
+    }
+    if (delivery.mode !== undefined) {
+      if (!['local', 'github'].includes(delivery.mode)) {
+        throw new LoopAutoGoError('delivery.mode 必须是 local 或 github', { code: 'INVALID_SETTINGS' });
+      }
+      merged.delivery.mode = delivery.mode;
+    }
+    if (delivery.remote !== undefined) {
+      const remote = cleanString(delivery.remote, 'delivery.remote', 80);
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(remote)) {
+        throw new LoopAutoGoError('delivery.remote 名称无效', { code: 'INVALID_SETTINGS' });
+      }
+      merged.delivery.remote = remote;
+    }
+    for (const key of ['createDraftPr', 'createIssue', 'watchChecks']) {
+      if (delivery[key] === undefined) continue;
+      if (typeof delivery[key] !== 'boolean') {
+        throw new LoopAutoGoError(`delivery.${key} 必须是布尔值`, { code: 'INVALID_SETTINGS' });
+      }
+      merged.delivery[key] = delivery[key];
     }
   }
   if (value.defaultWorkspace !== undefined) {

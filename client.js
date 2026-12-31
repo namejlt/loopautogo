@@ -612,6 +612,106 @@ window.__ModuleLoader__.load({
       },
     };
 
+    // v0.4 additions live in one vocabulary so every new path ships both
+    // languages without coupling older screens to the newer workflow features.
+    const EXTRA_COPY = {
+      zh: {
+        paramsTitle: '模板参数', paramsHint: '按模板声明填写；只会提交当前模板声明的变量。', required: '必填',
+        invalidNumber: '请输入有效数字。', invalidJson: '请输入有效 JSON。', invalidChoice: '请选择有效选项。',
+        presetsTitle: '启动预设', presetsDesc: '保存冻结的工作流，用它生成新的草稿计划；不会自动启动，也不会改写已有运行。',
+        presetName: '预设名称', presetSource: '来源计划或运行', savePreset: '保存预设', deletePreset: '删除预设',
+        usePreset: '使用预设', noPresets: '还没有启动预设。', noSources: '保存预设需要先有一个计划或运行。',
+        presetSaved: '预设已保存', presetLaunched: '已生成预设草稿计划', presetDeleted: '预设已删除', duplicatePlan: '复制为草稿计划',
+        duplicateRun: '复制为草稿计划', copiedDraft: '已复制为草稿计划', recentTemplate: '使用最近模板', recentApplied: '已填入最近使用的模板与字段',
+        inboxTitle: '待我审核', inboxDesc: '来自所有运行的人工审批集中在这里；打开后仍需在原审批卡逐项检查，不会自动批准。',
+        noInbox: '目前没有等待你审核的节点。', waiting: '已等待', openGate: '前往审批', risk: '风险', budget: '预算',
+        artifacts: '产物', identity: '审批身份 / 来源', identityUnknown: '本机未验证身份', suspicious: '显示异常',
+        notifyTitle: '离页通知', notifyDesc: '仅在你点击授权后，页面存活且检测到新的待审节点时显示浏览器通知；离开页面后不承诺送达。',
+        notifyEnable: '启用浏览器通知', notifyBlocked: '浏览器未授予通知权限；页面内收件箱仍会更新。', notifyUnsupported: '此浏览器不支持通知。',
+        rerunTitle: '重跑节点', rerunDesc: '先预览影响，再确认重跑。只重跑此节点的下游闭包；旧 attempt 作为只读历史保留。',
+        selectNode: '选择要重跑的节点', previewRerun: '预览影响', previewStale: '修改了重跑字段，请重新预览。',
+        instruction: '补充指令（可选）', provider: '执行器（可选）', model: '模型（可选）', effort: 'Effort（可选）',
+        modelHint: '仅显示服务端返回的能力；未知或未声明时不伪造模型列表。',
+        executionHint: '留空沿用服务端默认；显式填写会先按执行器能力校验，不支持或降级会如实记录。',
+        sideEffects: '副作用确认', affected: '受影响的下游节点',
+        rerunConfirm: '我了解重跑会影响上述节点并可能覆盖工作区产物，确认重跑', confirmRerun: '确认重跑', rerunDone: '节点重跑已提交',
+        rerunUnavailable: '当前服务端尚未提供节点重跑能力。', rerunNoPreview: '必须先取得有效预览并确认影响，不能绕过二次确认。',
+        previewExpired: '预览已过期，请重新预览。', noEligibleNodes: '没有可重跑的失败或已完成节点。', attempts: '历史尝试（只读）',
+        rerunNow: '重跑此节点', cancel: '取消', close: '关闭',
+        deliveryTitle: '交付设置', deliveryDesc: '默认全部关闭。只保存本地/远端名称、布尔开关；不保存 Token、密码或私钥，也不会自动合并。',
+        deliveryLocal: '仅在本地保存产物', deliveryGithub: 'GitHub 交付', remote: '远端名称', draftPr: '创建草稿 PR（不自动合并）',
+        watchChecks: '观察 CI 检查', createIssue: '创建交付 Issue', deliverySaved: '交付设置已保存',
+        deliveryUnavailable: '当前服务端不支持该交付动作，工作流仍保持默认关闭。', deliverNow: '交付', refreshDelivery: '刷新交付状态',
+        deliveryStatus: '交付状态', deliveryNotRun: '尚未交付', deliveryMode: '交付模式', deliveryBranch: '分支', deliveryPr: '草稿 PR', deliveryChecks: 'CI',
+        deliveryPermissions: '服务端返回的权限或可用性', deliveryIssue: '创建交付 Issue', noMerge: 'LoopAutoGo 不会自动合并 PR。',
+        capabilities: '执行器能力', capabilityUnknown: '未知（不猜测模型）', capabilityUnavailable: '该能力不可用，将沿用旧执行器行为或请求服务端降级。',
+        preflight: '预检', runPreflight: '预检配置', preflightUnavailable: '当前服务端未提供预检能力，仍可提交并保留原始错误。',
+        preflightOk: '预检通过', preflightBlocked: '预检发现阻塞项', reason: '原因', impact: '影响', advice: '建议', rerunScope: '重跑范围', applyAdvice: '按建议调整',
+        failureTitle: '结构化失败摘要', noFailure: '暂无服务端结构化失败摘要。', retryFailed: '只重跑失败节点',
+        historyFilters: '历史查询', search: '搜索标题、目标或 ID', status: '状态', all: '全部', archivedOnly: '仅归档',
+        activeOnly: '未归档', pinnedOnly: '仅置顶', loadMore: '加载更多', archive: '归档', restore: '恢复', cleanup: '清理历史', cleanupPreview: '预览清理',
+        cleanupConfirm: '确认清理', cleanupHint: '先预览候选、可释放字节与确认 token；不会清理待审/置顶或受保护的运行。', cleanupDone: '历史清理完成',
+        historyUnavailable: '服务端分页不可用，显示现有 state 的兼容结果。', serverPagination: '服务端分页', localFallback: '本地兼容列表',
+        nodeLog: '加载节点日志', nodeLogUnavailable: '按需节点日志接口尚未提供；下方仍显示现有节点输出，不会重复轮询。', nodeLogLoaded: '节点日志已加载',
+        unknownAction: '当前服务端尚未提供此动作', confirmSideEffectsGeneric: '我确认理解此操作的影响',
+        cleanupUnavailable: '当前服务端尚未提供预览或执行清理的能力；未发送清理请求。', cleanupTitle: '清理前请核对候选',
+        historySearch: '搜索', historyStatus: '状态筛选', historyAllStatuses: '全部状态', historyArchived: '仅看归档',
+        historyApply: '查询', historyPager: '历史分页', historyPrevious: '上一页', historyNext: '下一页', historyEmpty: '没有符合条件的历史记录。',
+        copyDraft: '复制为草稿', draftCopiedHint: '角色、字段与工作流配置保留；生成停止的草稿，不自动启动、不改写原计划，审批仍按原规则触发。',
+        preflightNeedsDraft: '请先在当前对话框生成草稿计划，再运行只读预检。',
+        preflightAdvice: '建议优先修正预检阻塞项，再重跑受影响的节点或重新提交。', preflightScope: '节点重跑范围将在预览中列出，不能跳过二次确认。',
+      },
+      en: {
+        paramsTitle: 'Template parameters', paramsHint: 'Fill the fields declared by this template; only declared variables are submitted.', required: 'Required',
+        invalidNumber: 'Enter a valid number.', invalidJson: 'Enter valid JSON.', invalidChoice: 'Choose a valid option.',
+        presetsTitle: 'Launch presets', presetsDesc: 'Save a frozen workflow and use it to create a new draft plan. It never auto-starts or edits existing runs.',
+        presetName: 'Preset name', presetSource: 'Source plan or run', savePreset: 'Save preset', deletePreset: 'Delete preset',
+        usePreset: 'Use preset', noPresets: 'No launch presets yet.', noSources: 'Save a preset after creating at least one plan or run.',
+        presetSaved: 'Preset saved', presetLaunched: 'Draft plan created from preset', presetDeleted: 'Preset deleted', duplicatePlan: 'Copy as draft plan',
+        duplicateRun: 'Copy as draft plan', copiedDraft: 'Copied as a draft plan', recentTemplate: 'Use recent template', recentApplied: 'Recent template and fields filled in',
+        inboxTitle: 'Awaiting my review', inboxDesc: 'Human approvals from every run are collected here. Open the original approval card and check it manually; nothing is auto-approved.',
+        noInbox: 'Nothing is waiting for your review.', waiting: 'Waiting', openGate: 'Open approval', risk: 'Risk', budget: 'Budget',
+        artifacts: 'Artifacts', identity: 'Approver identity / source', identityUnknown: 'Identity not verified locally', suspicious: 'Display anomaly',
+        notifyTitle: 'Background-page notifications', notifyDesc: 'Only after you grant permission, while this page stays alive, and when a new pending node appears. Delivery after leaving the page is not promised.',
+        notifyEnable: 'Enable browser notifications', notifyBlocked: 'Browser notification permission is not granted; the in-page inbox still updates.', notifyUnsupported: 'This browser does not support notifications.',
+        rerunTitle: 'Rerun node', rerunDesc: 'Preview the impact before confirming. Only this node and its downstream closure rerun; old attempts stay as read-only history.',
+        selectNode: 'Node to rerun', previewRerun: 'Preview impact', previewStale: 'Rerun fields changed; preview again.',
+        instruction: 'Additional instruction (optional)', provider: 'Executor (optional)', model: 'Model (optional)', effort: 'Effort (optional)',
+        modelHint: 'Only server-reported capabilities are shown; unknown models are never invented.',
+        executionHint: 'Leave empty for the server default. Explicit values are validated against executor capabilities; unsupported requests or downgrades are recorded truthfully.',
+        sideEffects: 'Confirm side effects', affected: 'Affected downstream nodes',
+        rerunConfirm: 'I understand the rerun affects the nodes above and may overwrite workspace artifacts; confirm rerun', confirmRerun: 'Confirm rerun', rerunDone: 'Node rerun submitted',
+        rerunUnavailable: 'This server does not provide node rerun yet.', rerunNoPreview: 'A valid preview and explicit impact confirmation are required; there is no shortcut.',
+        previewExpired: 'The preview expired; preview again.', noEligibleNodes: 'No failed or completed node is eligible to rerun.', attempts: 'Attempt history (read only)',
+        rerunNow: 'Rerun this node', cancel: 'Cancel', close: 'Close',
+        deliveryTitle: 'Delivery settings', deliveryDesc: 'Everything is off by default. Only local/remote names and booleans are saved; no token, password or key is stored, and no auto-merge occurs.',
+        deliveryLocal: 'Save artifacts locally only', deliveryGithub: 'GitHub delivery', remote: 'Remote name', draftPr: 'Create draft PR (no auto-merge)',
+        watchChecks: 'Watch CI checks', createIssue: 'Create delivery issue', deliverySaved: 'Delivery settings saved',
+        deliveryUnavailable: 'This server does not support that delivery action; delivery remains off by default.', deliverNow: 'Deliver', refreshDelivery: 'Refresh delivery status',
+        deliveryStatus: 'Delivery status', deliveryNotRun: 'Not delivered yet', deliveryMode: 'Delivery mode', deliveryBranch: 'Branch', deliveryPr: 'Draft PR', deliveryChecks: 'CI',
+        deliveryPermissions: 'Server-reported permissions or availability', deliveryIssue: 'Create delivery issue', noMerge: 'LoopAutoGo never auto-merges a PR.',
+        capabilities: 'Executor capabilities', capabilityUnknown: 'Unknown (no guessed models)', capabilityUnavailable: 'This capability is unavailable; the existing executor behavior applies or the server reports a downgrade.',
+        preflight: 'Preflight', runPreflight: 'Preflight configuration', preflightUnavailable: 'This server has no preflight; you can still submit and see the original error.',
+        preflightOk: 'Preflight passed', preflightBlocked: 'Preflight found blockers', reason: 'Reason', impact: 'Impact', advice: 'Advice', rerunScope: 'Rerun scope', applyAdvice: 'Apply advice',
+        failureTitle: 'Structured failure summary', noFailure: 'No server-provided structured failure summary yet.', retryFailed: 'Rerun failed nodes only',
+        historyFilters: 'History query', search: 'Search title, goal or ID', status: 'Status', all: 'All', archivedOnly: 'Archived only',
+        activeOnly: 'Not archived', pinnedOnly: 'Pinned only', loadMore: 'Load more', archive: 'Archive', restore: 'Restore', cleanup: 'Clean history', cleanupPreview: 'Preview cleanup',
+        cleanupConfirm: 'Confirm cleanup', cleanupHint: 'Preview candidates, reclaimable bytes and confirmation token first. Pending, pinned and protected runs are kept.', cleanupDone: 'History cleanup completed',
+        historyUnavailable: 'Server pagination is unavailable; showing the compatible state snapshot.', serverPagination: 'Server pagination', localFallback: 'Local compatible list',
+        nodeLog: 'Load node log', nodeLogUnavailable: 'The on-demand node log API is unavailable; existing node output stays below and is not polled repeatedly.', nodeLogLoaded: 'Node log loaded',
+        unknownAction: 'This server does not provide this action yet', confirmSideEffectsGeneric: 'I understand the impact of this operation',
+        cleanupUnavailable: 'This server cannot preview or execute cleanup yet; no cleanup request was sent.', cleanupTitle: 'Review cleanup candidates',
+        historySearch: 'Search', historyStatus: 'Status filter', historyAllStatuses: 'All statuses', historyArchived: 'Archived only',
+        historyApply: 'Search', historyPager: 'History pages', historyPrevious: 'Previous', historyNext: 'Next', historyEmpty: 'No matching history.',
+        copyDraft: 'Copy as draft', draftCopiedHint: 'Roles, fields and workflow are kept; this creates a stopped draft plan and never starts it, edits the source or weakens approval gates.',
+        preflightNeedsDraft: 'Create a draft plan with this dialog first, then run read-only preflight.',
+        preflightAdvice: 'Fix blocking preflight findings first, then rerun affected nodes or resubmit.', preflightScope: 'The node rerun scope is listed in preview; it cannot skip explicit confirmation.',
+      },
+    };
+    function extraCopy() { return EXTRA_COPY[detectLang() === 'zh' ? 'zh' : 'en']; }
+    function errorMessage(err) { return err && err.message ? err.message : String(err); }
+    function extraRpcUnavailable(err) { return Boolean(err && ['UNKNOWN_ACTION', 'NOT_FOUND', 'METHOD_NOT_ALLOWED'].includes(err.code)); }
+
     const RPC_URL = (() => {
       try {
         return new URL('api/loopautogo/rpc', document.baseURI).toString();
@@ -845,6 +945,115 @@ window.__ModuleLoader__.load({
         return value;
       }
     }
+    function listOf(value) { return Array.isArray(value) ? value : []; }
+    function templateParamDefs(template) {
+      return listOf(template && template.params).filter((def) => def && typeof def.key === 'string' && def.key);
+    }
+    function initialTemplateValues(template) {
+      const out = {};
+      templateParamDefs(template).forEach((def) => { out[def.key] = def.default === undefined || def.default === null ? '' : String(def.default); });
+      return out;
+    }
+    // Validate only variables declared by the selected template. The backend
+    // remains authoritative; this mirrors its scalar constraint and gives
+    // immediate field-level feedback before generatePlan.
+    function validateTemplateVariables(template, rawValues, x) {
+      const values = rawValues && typeof rawValues === 'object' ? rawValues : {};
+      const variables = {};
+      const errors = {};
+      templateParamDefs(template).forEach((def) => {
+        const value = values[def.key] === undefined || values[def.key] === null ? '' : String(values[def.key]);
+        const type = String(def.type || 'string').toLowerCase();
+        if (!value.trim()) {
+          if (def.required) errors[def.key] = x.required;
+          return;
+        }
+        if (type === 'number' || type === 'integer') {
+          const number = Number(value);
+          if (!Number.isFinite(number) || (type === 'integer' && !Number.isInteger(number))) { errors[def.key] = x.invalidNumber; return; }
+          variables[def.key] = number;
+        } else if (type === 'boolean') {
+          if (value !== 'true' && value !== 'false') { errors[def.key] = x.invalidChoice; return; }
+          variables[def.key] = value === 'true';
+        } else if (type === 'enum' || type === 'select') {
+          const choices = listOf(def.options || def.enum || def.choices).map((item) => String(typeof item === 'object' && item ? (item.value ?? item.id) : item));
+          if (choices.length && !choices.includes(value)) { errors[def.key] = x.invalidChoice; return; }
+          variables[def.key] = value;
+        } else if (type === 'json' || type === 'object') {
+          try { JSON.parse(value); variables[def.key] = value; } catch (_) { errors[def.key] = x.invalidJson; }
+        } else {
+          variables[def.key] = value;
+        }
+      });
+      return { ok: Object.keys(errors).length === 0, variables: variables, errors: errors };
+    }
+    function buildLaunchDraft(base, patch) {
+      const current = base && typeof base === 'object' ? base : {};
+      const next = patch && typeof patch === 'object' ? patch : {};
+      const out = Object.assign({}, current);
+      ['title', 'workspace', 'template', 'provider'].forEach((key) => {
+        if (typeof next[key] === 'string') out[key] = next[key];
+      });
+      // A copied draft may never weaken a source approval requirement and is
+      // always a draft. The operator can still explicitly start it later.
+      out.includeApproval = Boolean(current.includeApproval) || next.includeApproval === true;
+      out.startNow = false;
+      if (next.variables && typeof next.variables === 'object' && !Array.isArray(next.variables)) out.variables = Object.assign({}, next.variables);
+      return out;
+    }
+    function rerunEligibleNodes(run) {
+      const defs = listOf(run && run.workflow && run.workflow.nodes);
+      return defs.filter((def) => {
+        const terminal = Boolean(run && ['paused', 'succeeded', 'failed', 'cancelled'].includes(run.status));
+        const pending = listOf(run && run.pendingGates).length > 0;
+        if (!def || !def.id || def.type !== 'agent' || !terminal || pending) return false;
+        const node = run.nodes && run.nodes[def.id];
+        return Boolean(node && ['failed', 'succeeded'].includes(node.status));
+      });
+    }
+    function rerunFieldKey(fields) {
+      const source = fields && typeof fields === 'object' ? fields : {};
+      return JSON.stringify(['instructions', 'provider', 'model', 'effort'].map((key) => [key, String(source[key] || '').trim()]));
+    }
+    function rerunPreviewToken(preview) {
+      return preview && preview.previewId ? String(preview.previewId) : '';
+    }
+    function historyQueryParams(filters) {
+      const value = filters && typeof filters === 'object' ? filters : {};
+      const out = { limit: Number.isInteger(Number(value.limit)) ? Math.max(1, Math.min(100, Number(value.limit))) : 20 };
+      if (typeof value.q === 'string' && value.q.trim()) out.q = value.q.trim().slice(0, 200);
+      if (['running', 'paused', 'succeeded', 'failed', 'cancelled'].includes(value.status)) out.status = value.status;
+      if (typeof value.archived === 'boolean') out.archived = value.archived;
+      if (typeof value.cursor === 'string' && value.cursor) out.cursor = value.cursor;
+      return out;
+    }
+    function safeDeliverySettings(value) {
+      const source = value && typeof value === 'object' ? value : {};
+      const out = { mode: source.mode === 'github' ? 'github' : 'local' };
+      if (typeof source.remote === 'string' && /^[A-Za-z0-9._/-]{1,80}$/.test(source.remote.trim())) out.remote = source.remote.trim();
+      ['createDraftPr', 'createIssue', 'watchChecks'].forEach((key) => {
+        if (typeof source[key] === 'boolean') out[key] = source[key];
+      });
+      // Deliberately whitelist: no token/password/privateKey/credential field
+      // can travel from the browser to saveSettings through this adapter.
+      return out;
+    }
+    function gateNotificationKey(gate) {
+      return gate ? [gate.runId || '', gate.nodeId || '', gate.attempt === undefined ? '' : gate.attempt].join(':') : '';
+    }
+    function newGateNotifications(previous, gates) {
+      const seen = previous instanceof Set ? previous : new Set(listOf(previous));
+      return listOf(gates).filter((gate) => {
+        const key = gateNotificationKey(gate);
+        return key && !seen.has(key);
+      });
+    }
+    function approvalIdentity(gate) {
+      const source = gate && (gate.decision || gate.actor || gate.identity || {});
+      const name = source && (source.displayName || source.name || source.id || source.email);
+      const origin = source && (source.source || source.provider || source.origin || source.channel);
+      return { name: typeof name === 'string' && name ? name.slice(0, 160) : '', origin: typeof origin === 'string' && origin ? origin.slice(0, 80) : '', verified: Boolean(source && source.verified === true) };
+    }
     function artifactIsActive(artifact) {
       return artifact && artifact.active !== false;
     }
@@ -993,6 +1202,11 @@ window.__ModuleLoader__.load({
         ['path', { d: 'M2 9h4' }], ['path', { d: 'M2 15h4' }], ['path', { d: 'M18 9h4' }], ['path', { d: 'M18 15h4' }],
       ],
       arrowRight: [['path', { d: 'M4 12h15' }], ['path', { d: 'm13 6 6 6-6 6' }]],
+      arrowLeft: [['path', { d: 'M20 12H5' }], ['path', { d: 'm11 6-6 6 6 6' }]],
+      archive: [['rect', { x: 3, y: 4, width: 18, height: 5, rx: 1 }], ['path', { d: 'M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9' }], ['path', { d: 'M10 13h4' }]],
+      save: [['path', { d: 'M5 3h12l2 2v16H5z' }], ['path', { d: 'M8 3v6h8V3' }], ['path', { d: 'M8 21v-7h8v7' }]],
+      upload: [['path', { d: 'M12 21V9' }], ['path', { d: 'm7 14 5-5 5 5' }], ['path', { d: 'M4 4h16' }]],
+      search: [['circle', { cx: 11, cy: 11, r: 7 }], ['path', { d: 'm20 20-4-4' }]],
       chevronDown: [['path', { d: 'm6 9 6 6 6-6' }]],
       chevronRight: [['path', { d: 'm9 6 6 6-6 6' }]],
       lock: [
@@ -2054,13 +2268,16 @@ window.__ModuleLoader__.load({
 
     function RunDetail(props) {
       const t = copy();
+      const x = extraCopy();
       const lang = detectLang();
       const run = props.run;
       const [busyOp, setBusyOp] = useState('');
       const [actionError, setActionError] = useState('');
       const [confirmDelete, setConfirmDelete] = useState(false);
       const [previewArtifact, setPreviewArtifact] = useState(null);
+      const [rerunNode, setRerunNode] = useState(null);
       const gates = pendingGateNodes(run);
+      const rerunCandidates = rerunEligibleNodes(run);
       const progress = runProgress(run);
       const isTerminal = Boolean(TERMINAL_STATUSES[run.status]);
       const defs = (run.workflow && run.workflow.nodes) || [];
@@ -2119,6 +2336,12 @@ window.__ModuleLoader__.load({
       }
       if (run.status === 'failed' || run.status === 'cancelled') {
         controlButtons.push(h(Button, { key: 'retry', variant: 'primary', icon: 'refresh', busy: busyOp === 'retry', disabled: Boolean(busyOp), onClick: () => operate('retry') }, t.desk.retryRun));
+      }
+      if (rerunCandidates.length) {
+        controlButtons.push(h(Button, {
+          key: 'rerun', icon: 'refresh', disabled: Boolean(busyOp),
+          onClick: () => setRerunNode((selectedDef && rerunCandidates.some((def) => def.id === selectedDef.id)) ? selectedDef.id : rerunCandidates[0].id),
+        }, x.rerunNow));
       }
       if (isTerminal && !confirmDelete) {
         controlButtons.push(h(Button, { key: 'delete', variant: 'ghost', className: 'lf-btn-quiet-danger', icon: 'trash', disabled: Boolean(busyOp), onClick: () => { setConfirmDelete(true); setActionError(''); } }, t.desk.deleteRun));
@@ -2195,17 +2418,32 @@ window.__ModuleLoader__.load({
         gates.map((gateDef) => h(ApprovalCard, {
           key: run.id + ':' + gateDef.id, run: run, gateDef: gateDef, onApprove: props.onApprove, onReject: props.onReject,
         })),
+        h(FailureSummary, {
+          run: run,
+          onRetryFailed: rerunCandidates.length ? () => {
+            const failed = rerunCandidates.find((def) => run.nodes && run.nodes[def.id] && run.nodes[def.id].status === 'failed') || rerunCandidates[0];
+            setRerunNode(failed.id);
+          } : null,
+        }),
+        h(DeliveryRunCard, {
+          run: run, permissions: run.deliveryPermissions || run.delivery?.permissions,
+          onDeliver: props.onDeliver, onRefreshDelivery: props.onRefreshDelivery, onCreateIssue: props.onCreateIssue,
+        }),
         h('div', { className: 'lf-detail-grid' },
           h('div', { className: 'lf-col' },
             h(DagBoard, { run: run, selectedNodeId: props.selectedNodeId, onSelectNode: props.onSelectNode }),
-            h(NodePanel, { run: run, def: selectedDef, node: selectedNode, onPreview: setPreviewArtifact })),
+            h(NodePanel, { run: run, def: selectedDef, node: selectedNode, onPreview: setPreviewArtifact }),
+            selectedNode && selectedDef && rerunCandidates.some((def) => def.id === selectedDef.id) ? h('div', { className: 'lf-extra-inline' },
+              h(Button, { size: 'sm', variant: 'warn', icon: 'refresh', disabled: Boolean(busyOp), onClick: () => setRerunNode(selectedDef.id) }, x.rerunNow)) : null,
+            h(NodeLogCard, { runId: run.id, nodeId: selectedDef ? selectedDef.id : '', node: selectedNode })),
           h('div', { className: 'lf-col' },
             h(ArtifactPanel, { run: run, onReadArtifact: props.onReadArtifact, onPreview: setPreviewArtifact }),
             h(EventTimeline, { run: run }))),
         previewArtifact ? h(ArtifactPreviewModal, {
           key: previewArtifact.id, runId: run.id, artifact: previewArtifact, onReadArtifact: props.onReadArtifact,
           onClose: () => setPreviewArtifact(null),
-        }) : null);
+        }) : null,
+        rerunNode ? h(RerunModal, { run: run, initialNodeId: rerunNode, onClose: () => setRerunNode(null), onDone: props.onRefresh, onNotify: props.onNotify }) : null);
 
       function meta(label, value) {
         return h('div', { className: 'lf-meta' }, h('div', { className: 'lf-kv-label' }, label), h('div', { className: 'lf-meta-value' }, value));
@@ -2245,6 +2483,14 @@ window.__ModuleLoader__.load({
           setBusyId('');
         }
       }
+      async function duplicate(plan) {
+        if (busyId || typeof props.onDuplicatePlan !== 'function') return;
+        setBusyId('copy:' + plan.id);
+        setError('');
+        try { await props.onDuplicatePlan(plan.id); }
+        catch (err) { setError(err && err.message ? err.message : String(err)); }
+        finally { setBusyId(''); }
+      }
       return h('section', { className: 'lf-card lf-saved', 'aria-labelledby': 'lf-saved-title' },
         h('div', { className: 'lf-saved-head' },
           h('div', { className: 'lf-saved-heading' },
@@ -2273,6 +2519,7 @@ window.__ModuleLoader__.load({
                 h(Button, { size: 'sm', variant: 'ghost', disabled: Boolean(busyId), onClick: () => setConfirmId(null) }, t.common.cancel))
               : h('div', { className: 'lf-saved-actions' },
                 h(Button, { size: 'sm', variant: 'primary', icon: 'play', busy: busy, disabled: Boolean(busyId), onClick: () => start(plan) }, t.desk.savedStart),
+                typeof props.onDuplicatePlan === 'function' ? h(Button, { size: 'sm', icon: 'copy', busy: busyId === 'copy:' + plan.id, disabled: Boolean(busyId), title: extraCopy().draftCopiedHint, onClick: () => duplicate(plan) }, extraCopy().copyDraft) : null,
                 h(Button, { size: 'sm', variant: 'ghost', icon: 'trash', disabled: Boolean(busyId), onClick: () => { setError(''); setConfirmId(plan.id); } }, t.desk.savedDelete)));
         })));
     }
@@ -2320,10 +2567,12 @@ window.__ModuleLoader__.load({
 
       const saved = savedPlans.length ? h(SavedPlans, {
         plans: savedPlans, onStart: props.onStartExisting, onDelete: props.onDeletePlan,
+        onDuplicatePlan: props.onDuplicatePlan,
       }) : null;
+      const presets = h(PresetPanel, { data: data, onRefresh: props.onRefresh, onNotify: props.onNotify });
       const metrics = data.metrics && typeof data.metrics === 'object' ? h(MetricsSummary, { metrics: data.metrics }) : null;
       if (!runs.length) {
-        return h(React.Fragment, null, metrics, h('div', { className: 'lf-desk-empty' }, saved, h(EmptyDesk, { onCreate: props.onOpenCreate })));
+        return h(React.Fragment, null, metrics, presets, h('div', { className: 'lf-desk-empty' }, saved, h(EmptyDesk, { onCreate: props.onOpenCreate })));
       }
 
       const queue = h('aside', { className: 'lf-card lf-queue', 'aria-labelledby': 'lf-queue-title' },
@@ -2361,6 +2610,7 @@ window.__ModuleLoader__.load({
           run: selectedRun, selectedNodeId: selectedNodeId, onSelectNode: setSelectedNodeId,
           onControl: props.onControl, onDeleteRun: props.onDeleteRun, onApprove: props.onApprove, onReject: props.onReject,
           onReadArtifact: props.onReadArtifact, onDiagnostics: props.onDiagnostics,
+          onRefresh: props.onRefresh, onNotify: props.onNotify,
         });
       } else if (props.selectedRunId && props.detailLoading) {
         detail = h('div', { className: 'lf-detail' },
@@ -2379,19 +2629,100 @@ window.__ModuleLoader__.load({
             h('div', { className: 'lf-state-icon' }, h(Icon, { name: 'list', size: 24 })),
             h('p', null, t.desk.selectHint)));
       }
-      return h(React.Fragment, null, metrics, saved, h('div', { className: 'lf-desk' }, queue, detail));
+      return h(React.Fragment, null, metrics, presets, saved, h('div', { className: 'lf-desk' }, queue, detail));
     }
 
     function RunsTable(props) {
       const t = copy();
+      const x = extraCopy();
       const lang = detectLang();
       const data = props.data;
       const [confirmId, setConfirmId] = useState(null);
       const [busyId, setBusyId] = useState('');
       const [error, setError] = useState('');
-      const runs = useMemo(() => (data.runs || []).slice().sort((a, b) => {
+      const [search, setSearch] = useState('');
+      const [filters, setFilters] = useState({ limit: 20, status: '', q: '', archived: false });
+      const [cursorStack, setCursorStack] = useState(['']);
+      const [history, setHistory] = useState(null);
+      const [historyError, setHistoryError] = useState('');
+      const [historyNonce, setHistoryNonce] = useState(0);
+      const [archiveId, setArchiveId] = useState('');
+      const [cleanup, setCleanup] = useState(null);
+      const [cleanupBusy, setCleanupBusy] = useState('');
+      const cursor = cursorStack[cursorStack.length - 1] || '';
+      const baseRuns = useMemo(() => (data.runs || []).slice().sort((a, b) => {
         return new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime();
       }), [data.runs]);
+      const runs = useMemo(() => {
+        if (history) return history.items;
+        // A host without queryRuns keeps the original state projection, with
+        // local filtering as the honest fallback.
+        const q = String(filters.q || '').trim().toLowerCase();
+        return baseRuns.filter((run) => {
+          if (filters.status && run.status !== filters.status) return false;
+          if (filters.archived !== Boolean(run.archivedAt)) return false;
+          if (q && !String([run.id, run.title, run.goal].filter(Boolean).join(' ')).toLowerCase().includes(q)) return false;
+          return true;
+        });
+      }, [history, baseRuns, filters]);
+      useEffect(function () {
+        let alive = true;
+        async function load() {
+          try {
+            const result = await rpc('queryRuns', historyQueryParams(Object.assign({}, filters, { cursor: cursor })));
+            if (!alive) return;
+            setHistory(result && Array.isArray(result.items) ? result : null);
+            setHistoryError('');
+          } catch (err) {
+            if (!alive) return;
+            setHistory(null);
+            setHistoryError(extraRpcUnavailable(err) ? '' : errorMessage(err));
+          }
+        }
+        void load();
+        return function () { alive = false; };
+      }, [filters, cursor, historyNonce]);
+      async function archive(run) {
+        if (archiveId) return;
+        setArchiveId(run.id); setError('');
+        try {
+          await rpc(run.archivedAt ? 'restoreRun' : 'archiveRun', { runId: run.id });
+          setHistoryNonce((value) => value + 1);
+        } catch (err) { setError(errorMessage(err)); }
+        finally { setArchiveId(''); }
+      }
+      async function previewCleanup() {
+        if (cleanupBusy) return;
+        setCleanupBusy('preview'); setError('');
+        try {
+          const result = await rpc('previewCleanup', { keepPinned: true });
+          setCleanup(result || null);
+        } catch (err) { setError(extraRpcUnavailable(err) ? x.cleanupUnavailable : errorMessage(err)); }
+        finally { setCleanupBusy(''); }
+      }
+      async function confirmCleanup() {
+        if (!cleanup || cleanupBusy) return;
+        setCleanupBusy('confirm'); setError('');
+        try {
+          await rpc('cleanupRuns', { candidateIds: cleanup.candidateIds, confirmToken: cleanup.confirmToken });
+          setCleanup(null);
+          setHistoryNonce((value) => value + 1);
+          if (props.onDeleted) await props.onDeleted();
+        } catch (err) { setError(errorMessage(err)); }
+        finally { setCleanupBusy(''); }
+      }
+      function applyFilters(event) {
+        if (event) event.preventDefault();
+        setCursorStack(['']);
+        setFilters({ limit: filters.limit, status: filters.status, q: search.trim(), archived: filters.archived });
+      }
+      function changePage(nextCursor) {
+        if (!nextCursor) return;
+        setCursorStack((stack) => stack.concat([nextCursor]));
+      }
+      function previousPage() {
+        setCursorStack((stack) => stack.length > 1 ? stack.slice(0, -1) : stack);
+      }
       const pendingByRun = useMemo(() => {
         const map = new Map();
         (data.pendingGates || []).forEach((gate) => {
@@ -2428,11 +2759,25 @@ window.__ModuleLoader__.load({
           h(Button, { variant: 'primary', icon: 'plus', onClick: props.onCreate }, t.runs.create));
       }
       const pendingCount = (run) => pendingByRun.get(run.id) || (run.pendingGates && run.pendingGates.length) || 0;
+      const totalCount = history && Number.isFinite(history.total) ? history.total : runs.length;
       return h('section', { className: 'lf-card lf-runs', 'aria-labelledby': 'lf-runs-title' },
         h('div', { className: 'lf-section-head' },
           h('div', null,
             h('h2', { id: 'lf-runs-title' }, t.runs.title),
-            h('div', { className: 'lf-section-sub' }, fmt(t.runs.subtitle, { n: runs.length })))),
+            h('div', { className: 'lf-section-sub' }, fmt(t.runs.subtitle, { n: totalCount })))),
+        h('form', { className: 'lf-history-filters', role: 'search', onSubmit: applyFilters },
+          h('input', { className: 'lf-input', type: 'search', value: search, maxLength: 200, 'aria-label': x.historySearch, placeholder: x.historySearch, onChange: (event) => setSearch(event.target.value) }),
+          h('select', { className: 'lf-select', value: filters.status, 'aria-label': x.historyStatus, onChange: (event) => { setCursorStack(['']); setFilters(Object.assign({}, filters, { status: event.target.value })); } },
+            h('option', { value: '' }, x.historyAllStatuses), ['running', 'paused', 'succeeded', 'failed', 'cancelled'].map((status) => h('option', { key: status, value: status }, status))),
+          h('label', { className: 'lf-check' }, h('input', { type: 'checkbox', checked: filters.archived, onChange: (event) => { setCursorStack(['']); setFilters(Object.assign({}, filters, { archived: event.target.checked })); } }), h('span', null, x.historyArchived)),
+          h(Button, { size: 'sm', type: 'submit', icon: 'search', onClick: applyFilters }, x.historyApply),
+          h(Button, { size: 'sm', variant: 'ghost', icon: 'trash', busy: cleanupBusy === 'preview', disabled: Boolean(cleanupBusy), onClick: previewCleanup }, x.cleanup)),
+        historyError ? h('div', { className: 'lf-banner lf-banner-warn', role: 'note' }, historyError) : null,
+        cleanup ? h('div', { className: 'lf-banner lf-banner-warn', role: 'region', 'aria-label': x.cleanupTitle },
+          h(Icon, { name: 'alert', size: 16 }),
+          h('span', { className: 'lf-grow' }, fmt(x.cleanupPreview, { n: listOf(cleanup.candidates).length, bytes: readableValue(cleanup.totalBytes || 0) })),
+          h(Button, { size: 'sm', disabled: Boolean(cleanupBusy), onClick: () => setCleanup(null) }, t.common.cancel),
+          h(Button, { size: 'sm', variant: 'danger-solid', icon: 'trash', busy: cleanupBusy === 'confirm', disabled: Boolean(cleanupBusy) || !listOf(cleanup.candidates).length || !cleanup.confirmToken, onClick: confirmCleanup }, x.cleanupConfirm)) : null,
         error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert', style: { marginBottom: '10px' } },
           h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, error),
           h('button', { type: 'button', className: 'lf-link-btn', onClick: () => setError('') }, t.common.close)) : null,
@@ -2474,6 +2819,8 @@ window.__ModuleLoader__.load({
                 h('td', null, artifactCount === null ? '—' : String(artifactCount)),
                 h('td', null, h('div', { className: 'lf-row-actions' },
                   h(Button, { size: 'sm', icon: 'arrowRight', onClick: () => props.onOpen(run.id), 'aria-label': fmt(t.runs.openAria, { title: title }) }, t.common.open),
+                  typeof props.onDuplicateRun === 'function' ? h(Button, { size: 'sm', icon: 'copy', disabled: Boolean(busyId), title: x.draftCopiedHint, onClick: () => props.onDuplicateRun(run.id) }, x.copyDraft) : null,
+                  history && (terminal || run.archivedAt) ? h(Button, { size: 'sm', variant: 'ghost', icon: 'archive', busy: archiveId === run.id, disabled: Boolean(archiveId), onClick: () => archive(run) }, run.archivedAt ? x.restore : x.archive) : null,
                   terminal && !confirming ? h(Button, { size: 'sm', variant: 'ghost', className: 'lf-btn-quiet-danger', icon: 'trash', disabled: Boolean(busyId), onClick: () => { setConfirmId(run.id); setError(''); }, 'aria-label': fmt(t.runs.deleteAria, { title: title }) }, t.common.delete) : null)));
               if (!confirming) return row;
               const confirmRow = h('tr', { key: run.id + '-confirm', className: 'lf-confirm-row' },
@@ -2487,11 +2834,16 @@ window.__ModuleLoader__.load({
                       h(Button, { size: 'sm', disabled: busyId === run.id, onClick: () => setConfirmId(null) }, t.common.cancel),
                       h(Button, { size: 'sm', variant: 'danger-solid', icon: 'trash', busy: busyId === run.id, disabled: Boolean(busyId), onClick: () => remove(run) }, t.runs.confirmOk)))));
               return [row, confirmRow];
-            }))))); 
+            })))),
+          history ? h('nav', { className: 'lf-history-pager', 'aria-label': x.historyPager },
+            h(Button, { size: 'sm', icon: 'arrowLeft', disabled: cursorStack.length <= 1 || Boolean(archiveId), onClick: previousPage }, x.historyPrevious),
+            h(Button, { size: 'sm', icon: 'arrowRight', disabled: !history.hasMore || Boolean(archiveId), onClick: () => changePage(history.nextCursor) }, x.historyNext)) : null,
+          !runs.length ? h('p', { className: 'lf-state' }, x.historyEmpty) : null);
     }
 
     function CreateRunDialog(props) {
       const t = copy();
+      const x = extraCopy();
       const lang = detectLang();
       const seed = props.initialDraft || {};
       const settings = props.settings || {};
@@ -2499,7 +2851,17 @@ window.__ModuleLoader__.load({
       const [title, setTitle] = useState(seed.title || '');
       const [workspace, setWorkspace] = useState(seed.workspace || props.data.suggestedWorkspace || settings.defaultWorkspace || '');
       const [template, setTemplate] = useState(seed.template || 'standard');
+      const [paramValues, setParamValues] = useState(function () {
+        const selected = listOf(props.data.templates).find((item) => item.id === (seed.template || 'standard'));
+        return initialTemplateValues(selected);
+      });
+      const [paramErrors, setParamErrors] = useState({});
+      const [preflight, setPreflight] = useState(null);
+      const [preflightBusy, setPreflightBusy] = useState(false);
+      const [preflightError, setPreflightError] = useState('');
       const [provider, setProvider] = useState(settings.defaultProvider || 'auto');
+      const [model, setModel] = useState(seed.model || '');
+      const [effort, setEffort] = useState(seed.effort || '');
       const [includeApproval, setIncludeApproval] = useState(true);
       const [startNow, setStartNow] = useState(settings.autoStartPlans !== false);
       const [fieldErrors, setFieldErrors] = useState({});
@@ -2537,6 +2899,54 @@ window.__ModuleLoader__.load({
       function changeProvider(value) {
         setProvider(value);
       }
+      function changeTemplate(value) {
+        setTemplate(value);
+        const selected = listOf(props.data.templates).find((item) => item.id === value);
+        // A template owns its variable namespace: switching always resets to
+        // the new defaults, so values from another template cannot leak in.
+        setParamValues(initialTemplateValues(selected));
+        setParamErrors({});
+        setPreflight(null); setPreflightError('');
+      }
+      function currentPayload() {
+        const checked = validateTemplateVariables(selectedTemplate, paramValues, x);
+        return {
+          payload: {
+            goal: goal, conversation: trimmedText, title: title.trim() || undefined, workspace: workspace.trim(), template: template,
+            provider: provider, includeApproval: includeApproval,
+            ...(model.trim() ? { model: model.trim().slice(0, 160) } : {}),
+            ...(effort.trim() ? { effort: effort.trim().slice(0, 40) } : {}),
+            source: Object.assign({ kind: 'conversation' }, seed.sessionId ? { sessionId: seed.sessionId } : {}),
+            ...(Object.keys(checked.variables).length ? { variables: checked.variables } : {}),
+          },
+          checked: checked,
+        };
+      }
+      function applyRecent() {
+        let recent = props.data.recentLaunch && typeof props.data.recentLaunch === 'object' ? props.data.recentLaunch : null;
+        try {
+          const stored = window.localStorage && window.localStorage.getItem('loopautogo.launchRecent.v1');
+          if (!recent && stored) recent = JSON.parse(stored);
+        } catch (_) { /* storage is optional */ }
+        if (!recent) return;
+        const templateIds = listOf(props.data.templates).map((item) => item.id);
+        if (recent.template && templateIds.includes(recent.template)) changeTemplate(recent.template);
+        if (recent.provider && (recent.provider === 'auto' || recent.provider === 'mock' || PROVIDER_IDS.includes(recent.provider))) setProvider(recent.provider);
+        if (typeof recent.model === 'string') setModel(recent.model.slice(0, 160));
+        if (typeof recent.effort === 'string') setEffort(recent.effort.slice(0, 40));
+        if (typeof recent.title === 'string') setTitle(recent.title.slice(0, 120));
+        if (typeof recent.workspace === 'string' && recent.workspace) setWorkspace(recent.workspace);
+        if (typeof recent.includeApproval === 'boolean') setIncludeApproval(recent.includeApproval); // may remove, never force-add
+        if (recent.variables && typeof recent.variables === 'object') {
+          const selected = listOf(props.data.templates).find((item) => item.id === (recent.template || template));
+          const defs = templateParamDefs(selected);
+          const next = initialTemplateValues(selected);
+          defs.forEach((def) => { if (recent.variables[def.key] !== undefined) next[def.key] = String(recent.variables[def.key]); });
+          setParamValues(next);
+        }
+        notifyExtraLocal(x.recentApplied);
+      }
+      function notifyExtraLocal(text) { setError(text); }
       function fillSample() {
         setText(t.create.demoPrefix + t.create.sample);
         clearFieldError('text');
@@ -2563,6 +2973,9 @@ window.__ModuleLoader__.load({
         const ws = workspace.trim();
         if (!ws) errors.workspace = t.create.requiredWorkspace;
         else if (!looksAbsolute(ws)) errors.workspace = t.create.workspaceAbsolute;
+        const checked = validateTemplateVariables(selectedTemplate, paramValues, x);
+        setParamErrors(checked.errors);
+        if (!checked.ok) errors.params = true;
         setFieldErrors(errors);
         if (Object.keys(errors).length) {
           if (errors.text && textareaRef.current) textareaRef.current.focus();
@@ -2571,12 +2984,15 @@ window.__ModuleLoader__.load({
         }
         setBusy(true);
         try {
-          const payload = {
-            goal: goal, conversation: trimmedText, title: title.trim() || undefined, workspace: ws, template: template,
-            provider: provider, includeApproval: includeApproval,
-            source: Object.assign({ kind: 'conversation' }, seed.sessionId ? { sessionId: seed.sessionId } : {}),
-          };
+          const payload = currentPayload().payload;
           await props.onCreate(payload, startNow);
+          try {
+            if (window.localStorage) window.localStorage.setItem('loopautogo.launchRecent.v1', JSON.stringify({
+              template: template, provider: provider, title: title.trim(), workspace: ws, includeApproval: includeApproval,
+              model: model.trim(), effort: effort.trim(),
+              variables: checked.variables,
+            }));
+          } catch (_) { /* optional convenience only */ }
           props.onClose();
         } catch (err) {
           const message = err && err.message ? err.message : String(err);
@@ -2586,6 +3002,17 @@ window.__ModuleLoader__.load({
           } else {
             setError(message);
           }
+          const details = err && err.details;
+          const serverFields = details && (details.fieldErrors || details.fields);
+          if (serverFields && typeof serverFields === 'object') {
+            const nextErrors = {};
+            templateParamDefs(selectedTemplate).forEach((def) => {
+              const value = serverFields[def.key] || serverFields['variables.' + def.key];
+              if (typeof value === 'string') nextErrors[def.key] = value;
+            });
+            if (Object.keys(nextErrors).length) setParamErrors(nextErrors);
+          }
+          if (err && (err.code === 'UNKNOWN_ACTION' || err.code === 'NOT_FOUND')) setPreflight(null);
         } finally {
           setBusy(false);
         }
@@ -2594,6 +3021,32 @@ window.__ModuleLoader__.load({
         if (busy) return;
         setCreatedPlanId(null);
         setError('');
+      }
+      async function runPreflight() {
+        if (preflightBusy || busy) return;
+        setPreflightError(''); setPreflightBusy(true);
+        try {
+          const current = currentPayload();
+          setParamErrors(current.checked.errors);
+          if (!current.checked.ok || !trimmedText || !looksAbsolute(workspace.trim())) {
+            setPreflightError(t.create.requiredConversation); setPreflight(null); return;
+          }
+          if (!createdPlanId) { setPreflightError(x.preflightNeedsDraft); setPreflight(null); return; }
+          const result = await rpc('preflightPlan', { planId: createdPlanId });
+          setPreflight(result || { ok: true });
+        } catch (err) {
+          setPreflight(null);
+          setPreflightError(extraRpcUnavailable(err) ? x.preflightUnavailable : errorMessage(err));
+        } finally { setPreflightBusy(false); }
+      }
+      function preflightIssues() {
+        const value = preflight && (preflight.issues || preflight.items || preflight.checks || preflight.blockers);
+        return listOf(value).filter((item) => item && (item.status === 'fail' || item.status === 'warn')).map((item) => Object.assign({}, item, {
+          reason: item.reason || item.message || item.code,
+          impact: item.impact || (item.status === 'fail' ? x.preflightBlocked : item.code),
+          advice: item.advice || x.preflightAdvice,
+          rerunScope: item.rerunScope || x.preflightScope,
+        }));
       }
       const textInvalid = Boolean(fieldErrors.text);
       const workspaceInvalid = Boolean(fieldErrors.workspace);
@@ -2656,19 +3109,44 @@ window.__ModuleLoader__.load({
               workspaceInvalid ? h('p', { className: 'lf-field-error', id: 'lf-create-workspace-error', role: 'alert' }, fieldErrors.workspace) : null)),
           h('fieldset', { className: 'lf-field lf-fieldset' },
             h('legend', { className: 'lf-label' }, t.create.template),
-            h('select', { id: 'lf-create-template', className: 'lf-select', value: template, disabled: locked, onChange: (event) => setTemplate(event.target.value) },
+            h('select', { id: 'lf-create-template', className: 'lf-select', value: template, disabled: locked, onChange: (event) => changeTemplate(event.target.value) },
               templateList.map((item) => {
                 const label = (item.name && (item.name[lang] || item.name.zh || item.name.en)) || item.id;
                 return h('option', { key: item.id, value: item.id }, label + (item.builtin ? '' : ' · ' + t.templates.custom) + ' (' + item.nodeCount + ')');
               })),
             selectedTemplate ? h('span', { className: 'lf-hint' }, (selectedTemplate.description && (selectedTemplate.description[lang] || selectedTemplate.description.zh || selectedTemplate.description.en)) || '') : null,
-            selectedTemplate && selectedTemplate.builtin === false ? h('span', { className: 'lf-hint' }, 'ID: ' + selectedTemplate.id + ' · ' + selectedTemplate.nodeCount + ' nodes · ' + selectedTemplate.gateCount + ' gates') : null),
+            selectedTemplate && selectedTemplate.builtin === false ? h('span', { className: 'lf-hint' }, 'ID: ' + selectedTemplate.id + ' · ' + selectedTemplate.nodeCount + ' nodes · ' + selectedTemplate.gateCount + ' gates') : null,
+            props.data.recentLaunch ? h(Button, { size: 'sm', disabled: locked, icon: 'history', onClick: applyRecent }, x.recentTemplate) : null,
+          h(ParamFields, { template: selectedTemplate, values: paramValues, errors: paramErrors, disabled: locked, onChange: (key, value) => {
+            setParamValues((previous) => Object.assign({}, previous, { [key]: value }));
+            setParamErrors((previous) => Object.assign({}, previous, { [key]: undefined }));
+            setPreflight(null); setPreflightError('');
+          } }),
           h('div', { className: 'lf-field' },
             h('label', { className: 'lf-label', htmlFor: 'lf-create-provider' }, t.create.provider),
             h('select', { id: 'lf-create-provider', className: 'lf-select', value: provider, onChange: (event) => changeProvider(event.target.value), disabled: locked, 'aria-describedby': 'lf-create-provider-hint' }, providerOptions),
             h('span', { className: 'lf-hint', id: 'lf-create-provider-hint' }, t.create.providerHint),
+            selectedHealth && providerCapabilityRows(selectedHealth).length ? h('span', { className: 'lf-hint lf-break' }, x.capabilities + ': ' + providerCapabilityRows(selectedHealth).map((row) => row[0] + '=' + readableValue(row[1])).join(' · ')) : null,
+            selectedHealth && !providerCapabilityRows(selectedHealth).length ? h('span', { className: 'lf-hint' }, x.capabilityUnknown) : null,
+            selectedHealth && selectedHealth.capabilityWarning ? h('div', { className: 'lf-banner lf-banner-warn', role: 'note' }, h('span', { className: 'lf-grow' }, x.capabilityUnavailable + ' ' + readableValue(selectedHealth.capabilityWarning))) : null,
             providerWarning ? h('div', { className: 'lf-banner lf-banner-warn', role: 'note' }, h(Icon, { name: 'alert', size: 15 }), h('span', { className: 'lf-grow' }, providerWarning)) : null,
             !realAvailable && provider !== 'auto' ? h('div', { className: 'lf-banner lf-banner-info', role: 'note' }, h(Icon, { name: 'info', size: 15 }), h('span', { className: 'lf-grow' }, t.create.providerNoReal)) : null),
+          h('div', { className: 'lf-form-grid', 'data-lf-execution': 'true' },
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-create-model' }, x.model),
+              h('input', {
+                id: 'lf-create-model', className: 'lf-input', type: 'text', value: model, maxLength: 160,
+                disabled: locked, autoComplete: 'off', spellCheck: false,
+                onChange: (event) => { setModel(event.target.value); setPreflight(null); setPreflightError(''); },
+              }),
+              h('span', { className: 'lf-hint' }, x.executionHint)),
+            h('div', { className: 'lf-field' },
+              h('label', { className: 'lf-label', htmlFor: 'lf-create-effort' }, x.effort),
+              h('input', {
+                id: 'lf-create-effort', className: 'lf-input', type: 'text', value: effort, maxLength: 40,
+                disabled: locked, autoComplete: 'off', spellCheck: false,
+                onChange: (event) => { setEffort(event.target.value); setPreflight(null); setPreflightError(''); },
+              }))),
           h('div', { className: 'lf-check-list' },
             h('label', { className: 'lf-check', htmlFor: 'lf-create-approval' },
               h('input', { id: 'lf-create-approval', type: 'checkbox', checked: includeApproval, disabled: locked, onChange: (event) => setIncludeApproval(event.target.checked) }),
@@ -2676,6 +3154,16 @@ window.__ModuleLoader__.load({
             h('label', { className: 'lf-check', htmlFor: 'lf-create-start' },
               h('input', { id: 'lf-create-start', type: 'checkbox', checked: startNow, disabled: locked, onChange: (event) => setStartNow(event.target.checked) }),
               h('span', null, h('strong', null, t.create.startCheck), h('span', { className: 'lf-check-desc' }, t.create.startDesc)))),
+          preflightError ? h('div', { className: 'lf-banner lf-banner-info', role: 'status' }, h('span', { className: 'lf-grow' }, preflightError)) : null,
+          preflight ? h('div', { className: 'lf-banner ' + (preflight.ok === false ? 'lf-banner-warn' : 'lf-banner-success'), role: 'status', 'data-lf-preflight': 'true' },
+            h('div', { className: 'lf-grow' },
+              h('strong', null, preflight.ok === false ? x.preflightBlocked : x.preflightOk),
+              preflight.summary ? h('div', null, readableValue(preflight.summary)) : null,
+              preflightIssues().map((item, index) => h('div', { className: 'lf-finding-item', key: index },
+                h('strong', null, x.reason + ': ' + readableValue(item.reason || item.message || item.title || item)),
+                h('span', null, ' · ' + x.impact + ': ' + readableValue(item.impact || item.effect || '—')),
+                h('span', { className: 'lf-finding-message' }, ' · ' + x.advice + ': ' + readableValue(item.advice || item.suggestion || item.recommendation || '—')),
+                h('span', { className: 'lf-hint' }, ' · ' + x.rerunScope + ': ' + readableValue(item.rerunScope || item.scope || '—')))))) : null,
           error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
             h(Icon, { name: 'alert', size: 17 }),
             h('div', { className: 'lf-grow' },
@@ -2684,10 +3172,11 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lf-modal-foot lf-create-foot' },
           busy ? h('span', { className: 'lf-foot-note' }, h(Spinner, { size: 13 }), t.create.busyNote) : h('span', { className: 'lf-foot-note' }),
           h('div', { className: 'lf-create-actions' },
+            h(Button, { icon: 'shield', busy: preflightBusy, disabled: busy || preflightBusy || !createdPlanId, onClick: runPreflight }, x.runPreflight),
             h(Button, { disabled: busy, onClick: props.onClose }, t.common.cancel),
             createdPlanId ? h(Button, { variant: 'ghost', disabled: busy, onClick: modifyPlan }, t.create.modifyPlan) : null,
             h(Button, { type: 'submit', variant: 'primary', icon: createdPlanId ? 'play' : 'plus', busy: busy, disabled: Boolean(busy) },
-              createdPlanId ? t.create.retryStart : (startNow ? t.create.submitStart : t.create.submitOnly))))));
+              createdPlanId ? t.create.retryStart : (startNow ? t.create.submitStart : t.create.submitOnly)))))));
     }
 
     function SettingsPanel(props) {
@@ -3016,6 +3505,12 @@ window.__ModuleLoader__.load({
           placement: 'settings', label: t.diagnostics.toolTitle, desc: t.diagnostics.toolDesc,
           onDiagnostics: props.onDiagnostics, variant: 'secondary',
         }) : null,
+        h(CapabilityPanel, { providers: props.data.providers }),
+        h(DeliverySettingsPanel, {
+          settings: props.data.settings,
+          draft: draft,
+          onSave: props.onSave,
+        }),
         saveError ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' },
           h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, saveError)) : null,
         savebar);
@@ -3160,6 +3655,434 @@ window.__ModuleLoader__.load({
         h(Icon, { name: 'lock', size: 14 }),
         h('span', null, t.desk.pending),
         h('span', { className: 'lf-chat-count', 'aria-hidden': 'true' }, String(pending)));
+    }
+
+    function ParamFields(props) {
+      const x = extraCopy();
+      const defs = templateParamDefs(props.template);
+      if (!defs.length) return null;
+      return h('fieldset', { className: 'lf-field lf-fieldset lf-param-form', 'data-lf-param-form': 'true' },
+        h('legend', { className: 'lf-label' }, x.paramsTitle),
+        h('span', { className: 'lf-hint' }, x.paramsHint),
+        h('div', { className: 'lf-form-grid' }, defs.map((def) => {
+          const id = 'lf-param-' + def.key;
+          const type = String(def.type || 'string').toLowerCase();
+          const value = props.values[def.key] === undefined ? '' : String(props.values[def.key]);
+          const error = props.errors[def.key];
+          let input;
+          if (type === 'boolean' || type === 'enum' || type === 'select') {
+            const choices = type === 'boolean' ? [['', ''], ['true', 'true'], ['false', 'false']] : listOf(def.options || def.enum || def.choices).map((item) => {
+              const optionValue = String(typeof item === 'object' && item ? (item.value ?? item.id) : item);
+              const optionLabel = String(typeof item === 'object' && item ? (item.label || item.value || item.id) : item);
+              return [optionValue, optionLabel];
+            });
+            input = h('select', { id: id, className: 'lf-select', value: value, disabled: props.disabled, 'aria-invalid': error ? 'true' : undefined, onChange: (event) => props.onChange(def.key, event.target.value) },
+              choices.map((item) => h('option', { key: item[0], value: item[0] }, item[1])));
+          } else {
+            input = h('input', {
+              id: id, className: 'lf-input', type: type === 'number' || type === 'integer' ? 'number' : 'text', value: value,
+              step: type === 'integer' ? '1' : undefined, disabled: props.disabled, 'aria-invalid': error ? 'true' : undefined,
+              onChange: (event) => props.onChange(def.key, event.target.value),
+            });
+          }
+          return h('div', { className: 'lf-field', key: def.key },
+            h('label', { className: 'lf-label', htmlFor: id }, def.label || def.key, def.required ? h('span', { className: 'lf-param-required' }, ' · ' + x.required) : null),
+            input,
+            def.description ? h('span', { className: 'lf-hint' }, def.description) : null,
+            error ? h('p', { className: 'lf-field-error', role: 'alert' }, error) : null);
+        })));
+    }
+
+    function providerCapabilityRows(provider) {
+      const value = provider && (provider.capabilities || provider.capability);
+      if (!value || typeof value !== 'object') return [];
+      const rows = [];
+      if (value.models !== undefined) rows.push(['models', value.models]);
+      if (value.efforts !== undefined || value.reasoningEfforts !== undefined) rows.push(['efforts', value.efforts !== undefined ? value.efforts : value.reasoningEfforts]);
+      if (value.models === undefined && value.efforts === undefined && value.reasoningEfforts === undefined) {
+        Object.keys(value).forEach((key) => rows.push([key, value[key]]));
+      }
+      return rows;
+    }
+
+    function CapabilityPanel(props) {
+      const t = copy();
+      const x = extraCopy();
+      const providers = listOf(props.providers);
+      return h('section', { className: 'lf-card lf-settings-section lf-extra-panel', 'data-lf-capabilities': 'true' },
+        h('h3', null, x.capabilities),
+        h('p', { className: 'lf-hint' }, x.modelHint),
+        providers.map((provider) => {
+          const rows = providerCapabilityRows(provider);
+          return h('div', { className: 'lf-template-row', key: provider.id },
+            h('div', { className: 'lf-template-main' },
+              h('strong', null, provider.label || t.providerNames[provider.id] || provider.id),
+              h('span', { className: 'lf-hint' }, provider.enabled === false ? t.settings.disabled : provider.available ? t.settings.available : (provider.installed ? t.settings.unavailable : t.settings.notInstalled)),
+              rows.length ? rows.map((row) => h('span', { className: 'lf-hint lf-break', key: row[0] }, row[0] + ': ' + readableValue(row[1]))) : h('span', { className: 'lf-hint' }, x.capabilityUnknown)));
+        }));
+    }
+
+    function PresetPanel(props) {
+      const x = extraCopy();
+      const t = copy();
+      const [title, setTitle] = useState('');
+      const [source, setSource] = useState('');
+      const [busy, setBusy] = useState('');
+      const [error, setError] = useState('');
+      const [message, setMessage] = useState('');
+      const [confirmId, setConfirmId] = useState('');
+      const [presets, setPresets] = useState(() => listOf(props.data.launchPresets || props.data.presets));
+      async function loadPresets() {
+        try {
+          const value = await rpc('listPresets', {});
+          setPresets(listOf(value && Array.isArray(value.presets) ? value.presets : value));
+        } catch (err) {
+          // Older hosts may only project presets in state; never clear that
+          // snapshot because one optional refresh action is unavailable.
+          if (!extraRpcUnavailable(err)) setError(errorMessage(err));
+        }
+      }
+      useEffect(function () { void loadPresets(); }, []);
+      const plans = listOf(props.data.plans);
+      const runs = listOf(props.data.runs).slice(0, 30);
+      const sources = plans.map((plan) => ({ value: 'plan:' + plan.id, label: (plan.title || plan.goal || plan.id) + ' · plan' }))
+        .concat(runs.map((run) => ({ value: 'run:' + run.id, label: (run.title || run.goal || run.id) + ' · run' })));
+      async function save() {
+        if (busy) return;
+        const picked = source || (sources[0] && sources[0].value) || '';
+        if (!picked) return;
+        setBusy('save'); setError(''); setMessage('');
+        const kind = picked.slice(0, picked.indexOf(':'));
+        const id = picked.slice(picked.indexOf(':') + 1);
+        try {
+          await rpc('savePreset', { title: title.trim() || undefined, [kind === 'plan' ? 'planId' : 'runId']: id });
+          setTitle(''); setMessage(x.presetSaved); props.onNotify?.(x.presetSaved, 'success'); await loadPresets(); await props.onRefresh?.();
+        } catch (err) { setError(errorMessage(err)); }
+        finally { setBusy(''); }
+      }
+      async function usePreset(item) {
+        if (busy) return;
+        setBusy('use:' + item.id); setError(''); setMessage('');
+        try {
+          // start:false is explicit: using a preset creates a draft plan only.
+          await rpc('launchPreset', { presetId: item.id, start: false });
+          setMessage(x.presetLaunched); props.onNotify?.(x.presetLaunched, 'success'); await loadPresets(); await props.onRefresh?.();
+        } catch (err) { setError(extraRpcUnavailable(err) ? x.unknownAction + ' · ' + errorMessage(err) : errorMessage(err)); }
+        finally { setBusy(''); }
+      }
+      async function remove(item) {
+        if (confirmId !== item.id) { setConfirmId(item.id); return; }
+          setBusy('delete:' + item.id); setError('');
+          try { await rpc('deletePreset', { presetId: item.id }); setConfirmId(''); setMessage(x.presetDeleted); await loadPresets(); await props.onRefresh?.(); }
+        catch (err) { setError(errorMessage(err)); }
+        finally { setBusy(''); }
+      }
+      return h('section', { className: 'lf-card lf-extra-panel', 'data-lf-presets': 'true' },
+        h('div', { className: 'lf-section-head' }, h('div', null, h('h2', null, x.presetsTitle), h('div', { className: 'lf-section-sub' }, x.presetsDesc))),
+        error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' }, h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, error)) : null,
+        message ? h('div', { className: 'lf-banner lf-banner-info', role: 'status' }, h('span', null, message)) : null,
+        sources.length ? h('div', { className: 'lf-form-grid lf-extra-form' },
+          h('div', { className: 'lf-field' }, h('label', { className: 'lf-label', htmlFor: 'lf-preset-title' }, x.presetName),
+            h('input', { id: 'lf-preset-title', className: 'lf-input', value: title, maxLength: 120, onChange: (event) => setTitle(event.target.value), disabled: Boolean(busy) })),
+          h('div', { className: 'lf-field' }, h('label', { className: 'lf-label', htmlFor: 'lf-preset-source' }, x.presetSource),
+            h('select', { id: 'lf-preset-source', className: 'lf-select', value: source || sources[0].value, onChange: (event) => setSource(event.target.value), disabled: Boolean(busy) }, sources.map((item) => h('option', { key: item.value, value: item.value }, item.label)))),
+          h(Button, { variant: 'primary', icon: 'save', busy: busy === 'save', disabled: Boolean(busy), onClick: save }, x.savePreset))
+          : h('p', { className: 'lf-hint' }, x.noSources),
+        h('div', { className: 'lf-template-list lf-extra-list' }, presets.length ? presets.map((item) => h('div', { className: 'lf-template-row', key: item.id },
+          h('div', { className: 'lf-template-main' }, h('strong', null, item.title || item.name || item.id), h('span', { className: 'lf-hint lf-break' }, (item.description || '') + ' · ' + item.id)),
+          h('div', { className: 'lf-row-actions' },
+            h(Button, { size: 'sm', icon: 'play', busy: busy === 'use:' + item.id, disabled: Boolean(busy), onClick: () => usePreset(item) }, x.usePreset),
+            h(Button, { size: 'sm', variant: 'ghost', className: 'lf-btn-quiet-danger', icon: 'trash', disabled: Boolean(busy), onClick: () => remove(item) }, confirmId === item.id ? t.common.confirm : x.deletePreset)))) : h('p', { className: 'lf-hint' }, x.noPresets)));
+    }
+
+    function InboxPanel(props) {
+      const x = extraCopy();
+      const t = copy();
+      const [inbox, setInbox] = useState(null);
+      const [inboxError, setInboxError] = useState('');
+      const gates = inbox && Array.isArray(inbox.items) ? inbox.items : listOf(props.data.pendingGates);
+      const seenRef = useRef(null);
+      const [permission, setPermission] = useState(function () {
+        try { return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission; } catch (_) { return 'unsupported'; }
+      });
+      useEffect(function () {
+        let alive = true;
+        async function load() {
+          try {
+            const value = await rpc('approvalInbox', { status: 'pending' });
+            if (!alive) return;
+            setInbox(value); setInboxError('');
+            if (!value || !Array.isArray(value.items)) setInbox(null);
+          } catch (err) {
+            if (!alive) return;
+            // Older hosts do not have the aggregate action: the live state
+            // projection remains a complete, honest fallback.
+            if (!extraRpcUnavailable(err)) setInboxError(errorMessage(err));
+          }
+        }
+        void load();
+        // Browsers may throttle timers on a background page, but while the
+        // page is alive this refresh can surface a newly waiting gate.
+        const timer = setInterval(function () { void load(); }, 5000);
+        return function () { alive = false; clearInterval(timer); };
+      }, []);
+      useEffect(function () {
+        if (!inbox || !Array.isArray(inbox.items)) return;
+        const keys = new Set(gates.map(gateNotificationKey).filter(Boolean));
+        if (seenRef.current === null) { seenRef.current = keys; return; }
+        const fresh = gates.filter((gate) => keys.has(gateNotificationKey(gate)) && !seenRef.current.has(gateNotificationKey(gate)));
+        seenRef.current = keys;
+        if (!fresh.length || permission !== 'granted' || !document || document.visibilityState !== 'hidden') return;
+        try {
+          // Page-lifetime only: no service worker, no notification after the
+          // panel is gone, and never a fallback path around human approval.
+          if (typeof Notification === 'function') new Notification(x.inboxTitle, { body: fresh.map((gate) => (gate.nodeTitle || gate.nodeId || gate.runId)).join(', ').slice(0, 180) });
+        } catch (_) { /* permission may have changed outside our control */ }
+      }, [inbox, permission]);
+      function enable() {
+        if (typeof Notification === 'undefined') { setPermission('unsupported'); return; }
+        try {
+          Promise.resolve(Notification.requestPermission()).then((value) => setPermission(value || Notification.permission)).catch(() => setPermission('denied'));
+        } catch (_) { setPermission('denied'); }
+      }
+      function summarize(gate) {
+        const run = listOf(props.data.runs).find((item) => item.id === gate.runId) || (props.data.run && props.data.run.id === gate.runId ? props.data.run : null);
+        const node = gate.node || (run && run.nodes && run.nodes[gate.nodeId]) || {};
+        const waitingSince = gate.createdAt || gate.since || gate.gate?.createdAt || node.startedAt;
+        const since = waitingSince ? new Date(waitingSince).getTime() : NaN;
+        const now = props.data.serverTime ? new Date(props.data.serverTime).getTime() : Date.now();
+        const waited = Number.isFinite(gate.waitingMs) ? formatDuration(gate.waitingMs) : (Number.isFinite(since) && now >= since ? formatDuration(now - since) : '—');
+        const risk = gate.risk || gate.riskLevel || node.gate?.risk || node.gate?.riskLevel;
+        return { run: run, waiting: waited, risk: risk && typeof risk === 'object' ? risk.level + (listOf(risk.reasons).length ? ' · ' + listOf(risk.reasons).join(', ') : '') : risk, budget: (run && run.policy && run.policy.maxTokensPerRun) || gate.budget || node.gate?.budget, artifacts: gate.artifactIds ? gate.artifactIds.length : (gate.artifacts || node.gate?.artifacts || (run && run.artifacts ? run.artifacts.length : null)), identity: approvalIdentity(node.gate || gate) };
+      }
+      return h('div', { className: 'lf-extra-page', 'data-lf-inbox': 'true' },
+        h('section', { className: 'lf-card lf-extra-panel' },
+          h('div', { className: 'lf-section-head' }, h('div', null, h('h2', null, x.inboxTitle + ' · ' + gates.length), h('div', { className: 'lf-section-sub' }, x.inboxDesc))),
+          h('div', { className: 'lf-notify-row' }, h('span', { className: 'lf-hint lf-grow' }, x.notifyDesc),
+            h(Button, { size: 'sm', icon: 'message', disabled: permission === 'unsupported' || permission === 'granted', onClick: enable }, permission === 'granted' ? t.common.enabled || '✓' : x.notifyEnable),
+            h('span', { className: 'lf-hint', role: 'status' }, permission === 'granted' ? '✓' : (permission === 'denied' ? x.notifyBlocked : (permission === 'unsupported' ? x.notifyUnsupported : '')))),
+          inboxError ? h('div', { className: 'lf-banner lf-banner-warn', role: 'note' }, errorMessage(inboxError)) : null,
+          !gates.length ? h('p', { className: 'lf-state' }, x.noInbox) : h('div', { className: 'lf-template-list lf-extra-list' }, gates.map((gate) => {
+            const summary = summarize(gate);
+            return h('div', { className: 'lf-template-row lf-inbox-item', key: gateNotificationKey(gate) || (gate.runId + ':' + gate.nodeId), 'data-lf-inbox-gate': gate.nodeId || '' },
+              h('div', { className: 'lf-template-main' },
+                h('strong', null, gate.nodeTitle || (summary.run && summary.run.title) || gate.runId || '—'),
+                h('span', { className: 'lf-hint lf-break' }, [gate.runId, gate.nodeId].filter(Boolean).join(' / ')),
+                h('div', { className: 'lf-context-chip-row' },
+                  h('span', { className: 'lf-context-chip' }, h('span', null, x.waiting + ': ' + summary.waiting)),
+                  summary.risk !== undefined ? h('span', { className: 'lf-context-chip lf-context-chip-warn' }, h('span', null, x.risk + ': ' + readableValue(summary.risk))) : null,
+                  summary.budget !== undefined && summary.budget !== null ? h('span', { className: 'lf-context-chip' }, h('span', null, x.budget + ': ' + readableValue(summary.budget))) : null,
+                  summary.artifacts !== undefined && summary.artifacts !== null ? h('span', { className: 'lf-context-chip' }, h('span', null, x.artifacts + ': ' + readableValue(summary.artifacts))) : null),
+                h('span', { className: 'lf-hint lf-break' }, x.identity + ': ' + (summary.identity.name ? summary.identity.name + (summary.identity.origin ? ' · ' + summary.identity.origin : '') + (summary.identity.verified ? '' : ' · ' + x.identityUnknown) : x.identityUnknown))),
+              h(Button, { size: 'sm', variant: 'primary', icon: 'arrowRight', onClick: () => props.onOpenGate?.(gate.runId, gate.nodeId), disabled: !gate.runId }, x.openGate));
+          }))));
+    }
+
+    function previewAffectedNodes(preview) {
+      const raw = preview && (preview.affectedNodes || preview.downstream || preview.closure || preview.affected || preview.nodes);
+      return listOf(raw).map((item) => typeof item === 'string' ? item : (item && (item.id || item.nodeId || item.title)) || readableValue(item));
+    }
+    function previewSideEffects(preview) {
+      if (!preview) return [];
+      const out = listOf(preview.writeSideEffects && preview.writeSideEffects.reasons).map(readableValue);
+      listOf(preview.invalidatedApprovals).forEach((item) => out.push('invalidated approval: ' + readableValue(item)));
+      return out;
+    }
+
+    function RerunModal(props) {
+      const x = extraCopy();
+      const t = copy();
+      const run = props.run;
+      const eligible = useMemo(() => rerunEligibleNodes(run), [run]);
+      const [nodeId, setNodeId] = useState(props.initialNodeId || (eligible[0] && eligible[0].id) || '');
+      const [fields, setFields] = useState({ instructions: '', provider: '', model: '', effort: '' });
+      const [preview, setPreview] = useState(null);
+      const [previewFor, setPreviewFor] = useState('');
+      const [confirmed, setConfirmed] = useState(false);
+      const [busy, setBusy] = useState('');
+      const [error, setError] = useState('');
+      const [notice, setNotice] = useState('');
+      const selectedNode = nodeId && run.nodes ? run.nodes[nodeId] : null;
+      const attempts = listOf(selectedNode && (selectedNode.attempts || selectedNode.attemptHistory));
+      const key = nodeId + '|' + rerunFieldKey(fields);
+      function edit(name, value) {
+        setFields((previous) => Object.assign({}, previous, { [name]: value }));
+        // Any edited rerun field invalidates both preview and confirmation.
+        setPreview(null); setPreviewFor(''); setConfirmed(false); setError(''); setNotice('');
+      }
+      function changeNode(value) {
+        setNodeId(value); setPreview(null); setPreviewFor(''); setConfirmed(false); setError(''); setNotice('');
+      }
+      function flatOverrides() {
+        const out = {};
+        ['instructions', 'provider', 'model', 'effort'].forEach((name) => { if (String(fields[name] || '').trim()) out[name] = String(fields[name]).trim(); });
+        return out;
+      }
+      async function doPreview() {
+        if (!nodeId || busy) return;
+        setBusy('preview'); setError(''); setNotice('');
+        try {
+          const result = await rpc('previewNodeRerun', { runId: run.id, nodeId: nodeId, changes: flatOverrides() });
+          setPreview(result || {}); setPreviewFor(key); setConfirmed(false);
+        } catch (err) { setPreview(null); setPreviewFor(''); setError(extraRpcUnavailable(err) ? x.rerunUnavailable + ' · ' + errorMessage(err) : errorMessage(err)); }
+        finally { setBusy(''); }
+      }
+      async function confirm() {
+        if (!nodeId || busy) return;
+        const token = rerunPreviewToken(preview);
+        if (!preview || previewFor !== key || !token || !confirmed) { setError(x.rerunNoPreview); return; }
+        if (preview.expiresAt && new Date(preview.expiresAt).getTime() < Date.now()) { setError(x.previewExpired); setPreview(null); setPreviewFor(''); setConfirmed(false); return; }
+        setBusy('confirm'); setError('');
+        try {
+          await rpc('rerunNode', { runId: run.id, nodeId: nodeId, changes: flatOverrides(), previewId: token, confirmed: true });
+          setNotice(x.rerunDone); props.onNotify?.(x.rerunDone, 'success');
+          setPreview(null); setPreviewFor(''); setConfirmed(false);
+          await props.onDone?.();
+        } catch (err) { setError(errorMessage(err)); }
+        finally { setBusy(''); }
+      }
+      return h(Modal, { open: true, wide: true, titleId: 'lf-rerun-title', onClose: props.onClose, busy: Boolean(busy) },
+        h('div', { className: 'lf-modal-head' }, h('div', { className: 'lf-modal-heading' }, h('div', { className: 'lf-eyebrow' }, h(Icon, { name: 'refresh', size: 13 }), t.desk.runEyebrow), h('h2', { id: 'lf-rerun-title' }, x.rerunTitle), h('p', { className: 'lf-modal-sub' }, x.rerunDesc)),
+          h('button', { type: 'button', className: 'lf-btn lf-btn-ghost lf-btn-sm lf-icon-only lf-modal-close', onClick: props.onClose, disabled: Boolean(busy), 'aria-label': x.close }, h(Icon, { name: 'x', size: 17 }))),
+        h('div', { className: 'lf-modal-body lf-extra-modal' },
+          error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' }, h(Icon, { name: 'alert', size: 16 }), h('span', { className: 'lf-grow' }, error)) : null,
+          notice ? h('div', { className: 'lf-banner lf-banner-success', role: 'status' }, h('span', null, notice)) : null,
+          eligible.length ? h('div', { className: 'lf-field' },
+            h('label', { className: 'lf-label', htmlFor: 'lf-rerun-node' }, x.selectNode),
+            h('select', { id: 'lf-rerun-node', className: 'lf-select', value: nodeId, disabled: Boolean(busy), onChange: (event) => changeNode(event.target.value) }, eligible.map((def) => h('option', { key: def.id, value: def.id }, (def.title || def.name || def.id) + ' · ' + run.nodes[def.id].status)))) : h('p', { className: 'lf-hint' }, x.noEligibleNodes),
+          h('div', { className: 'lf-form-grid' },
+            h('div', { className: 'lf-field', style: { gridColumn: '1 / -1' } }, h('label', { className: 'lf-label', htmlFor: 'lf-rerun-instruction' }, x.instruction),
+              h('textarea', { id: 'lf-rerun-instruction', className: 'lf-textarea', rows: 3, value: fields.instructions, disabled: Boolean(busy), onChange: (event) => edit('instructions', event.target.value) })),
+            ['provider', 'model', 'effort'].map((name) => h('div', { className: 'lf-field', key: name }, h('label', { className: 'lf-label', htmlFor: 'lf-rerun-' + name }, x[name]),
+              h('input', { id: 'lf-rerun-' + name, className: 'lf-input', value: fields[name], disabled: Boolean(busy), onChange: (event) => edit(name, event.target.value) }))),
+            h('p', { className: 'lf-hint', style: { gridColumn: '1 / -1' } }, x.modelHint)),
+          h('div', { className: 'lf-extra-actions' }, h(Button, { icon: 'search', busy: busy === 'preview', disabled: Boolean(busy) || !nodeId, onClick: doPreview }, x.previewRerun)),
+          preview && previewFor === key ? h('div', { className: 'lf-extra-preview', 'data-lf-rerun-preview': 'true' },
+            h('strong', null, x.affected),
+            previewAffectedNodes(preview).length ? h('ul', null, previewAffectedNodes(preview).map((item, index) => h('li', { key: index }, String(item)))) : h('p', { className: 'lf-hint' }, '—'),
+            h('strong', null, x.sideEffects),
+            previewSideEffects(preview).length ? h('ul', null, previewSideEffects(preview).map((item, index) => h('li', { key: index }, String(item)))) : h('p', { className: 'lf-hint' }, '—'),
+            preview.reason ? h('p', null, x.reason + ': ' + readableValue(preview.reason)) : null,
+            preview.expiresAt ? h('p', { className: 'lf-hint' }, localDate(preview.expiresAt, detectLang(), true)) : null,
+            h('label', { className: 'lf-check lf-rerun-confirm', htmlFor: 'lf-rerun-confirm-check' },
+              h('input', { id: 'lf-rerun-confirm-check', type: 'checkbox', checked: confirmed, disabled: Boolean(busy), onChange: (event) => setConfirmed(event.target.checked) }),
+              h('span', null, x.rerunConfirm)),
+            h(Button, { variant: 'danger-solid', icon: 'refresh', busy: busy === 'confirm', disabled: Boolean(busy) || !confirmed || !rerunPreviewToken(preview), onClick: confirm }, x.confirmRerun)) : null,
+          Object.keys(flatOverrides()).length ? h('p', { className: 'lf-hint', role: 'status' }, x.previewStale) : null,
+          attempts.length ? h('div', { className: 'lf-extra-attempts' }, h('strong', null, x.attempts), attempts.map((attempt, index) => h('div', { className: 'lf-template-row', key: index },
+            h('span', { className: 'lf-mono' }, '#' + (attempt.attempt || attempt.number || (index + 1)) + ' · ' + readableValue(attempt.status || attempt.outcome || ''))))) : null),
+        h('div', { className: 'lf-modal-foot' }, h(Button, { disabled: Boolean(busy), onClick: props.onClose }, x.close)));
+    }
+
+    function FailureSummary(props) {
+      const x = extraCopy();
+      const summary = props.run && (props.run.failureSummary || props.run.failure || props.run.structuredFailure);
+      const issues = summary && (summary.issues || summary.reasons || summary.items || (Array.isArray(summary) ? summary : null));
+      if (!summary) return null;
+      return h('section', { className: 'lf-card lf-extra-panel lf-failure-summary', role: 'region', 'aria-label': x.failureTitle, 'data-lf-failure-summary': 'true' },
+        h('h3', null, x.failureTitle),
+        summary.summary ? h('p', null, readableValue(summary.summary)) : null,
+        issues ? issues.map((item, index) => h('div', { className: 'lf-finding-item', key: index },
+          h('div', { className: 'lf-finding-body' },
+            h('strong', null, x.reason + ': ' + readableValue(item.reason || item.message || item.title || item)),
+            h('span', null, x.impact + ': ' + readableValue(item.impact || item.effect || '—')),
+            h('span', { className: 'lf-finding-message' }, x.advice + ': ' + readableValue(item.advice || item.suggestion || item.recommendation || '—')),
+            h('span', { className: 'lf-hint' }, x.rerunScope + ': ' + readableValue(item.rerunScope || item.scope || '—'))))) : h('p', { className: 'lf-hint' }, readableValue(summary)),
+        props.onRetryFailed ? h(Button, { size: 'sm', variant: 'warn', icon: 'refresh', onClick: props.onRetryFailed }, x.retryFailed) : null);
+    }
+
+    function NodeLogCard(props) {
+      const x = extraCopy();
+      const [state, setState] = useState({ status: 'idle', text: '', error: '' });
+      const nodeId = props.nodeId;
+      useEffect(() => { setState({ status: 'idle', text: '', error: '' }); }, [nodeId]);
+      if (!props.node) return null;
+      async function load() {
+        if (state.status === 'loading') return;
+        setState({ status: 'loading', text: '', error: '' });
+        try {
+          const result = await rpc('getNodeLog', { runId: props.runId, nodeId: nodeId });
+          const value = typeof result === 'string' ? result : (result && (result.log || result.text || result.content || result.output));
+          setState({ status: 'done', text: typeof value === 'string' ? value : readableValue(value === undefined ? result : value), error: '' });
+        } catch (err) {
+          setState({ status: 'error', text: '', error: extraRpcUnavailable(err) ? x.nodeLogUnavailable + ' ' + errorMessage(err) : errorMessage(err) });
+        }
+      }
+      return h('section', { className: 'lf-card lf-extra-panel', 'data-lf-node-log': nodeId || '' },
+        h('div', { className: 'lf-section-head' }, h('h3', null, x.nodeLog), h(Button, { size: 'sm', icon: 'list', busy: state.status === 'loading', onClick: load }, x.nodeLog)),
+        state.status === 'error' ? h('p', { className: 'lf-hint', role: 'status' }, state.error) : null,
+        state.status === 'done' ? h('pre', { className: 'lf-template-json lf-node-log-text' }, state.text || '—') : null);
+    }
+
+    function DeliverySettingsPanel(props) {
+      const x = extraCopy();
+      const initial = safeDeliverySettings(props.settings && props.settings.delivery);
+      const [value, setValue] = useState(initial);
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const [message, setMessage] = useState('');
+      useEffect(() => { setValue(safeDeliverySettings(props.settings && props.settings.delivery)); }, [props.settings]);
+      function update(key, next) { setValue((previous) => safeDeliverySettings(Object.assign({}, previous, { [key]: next }))); }
+      async function save() {
+        setBusy(true); setError(''); setMessage('');
+        try {
+          const safe = safeDeliverySettings(value);
+          const next = Object.assign({}, props.draft || props.settings || {}, { delivery: safe });
+          await props.onSave?.(next);
+          setMessage(x.deliverySaved);
+        } catch (err) { setError(errorMessage(err)); }
+        finally { setBusy(false); }
+      }
+      return h('section', { className: 'lf-card lf-settings-section lf-extra-panel', 'data-lf-delivery-settings': 'true' },
+        h('h3', null, x.deliveryTitle), h('p', { className: 'lf-hint' }, x.deliveryDesc),
+        error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' }, h('span', null, error)) : null,
+        message ? h('div', { className: 'lf-banner lf-banner-info', role: 'status' }, h('span', null, message)) : null,
+        h('div', { className: 'lf-form-grid lf-extra-form' },
+          h('div', { className: 'lf-field' }, h('label', { className: 'lf-label', htmlFor: 'lf-delivery-mode' }, x.deliveryMode),
+            h('select', { id: 'lf-delivery-mode', className: 'lf-select', value: value.mode, disabled: busy, onChange: (event) => update('mode', event.target.value) },
+              h('option', { value: 'local' }, x.deliveryLocal), h('option', { value: 'github' }, x.deliveryGithub))),
+          h('div', { className: 'lf-field' }, h('label', { className: 'lf-label', htmlFor: 'lf-delivery-remote' }, x.remote),
+            h('input', { id: 'lf-delivery-remote', className: 'lf-input', value: value.remote || '', disabled: busy || value.mode !== 'github', maxLength: 80, placeholder: 'origin', onChange: (event) => update('remote', event.target.value) }))),
+        h('div', { className: 'lf-check-list' },
+          h('label', { className: 'lf-check' }, h('input', { type: 'checkbox', checked: value.mode === 'github' && Boolean(value.createDraftPr), disabled: busy || value.mode !== 'github', onChange: (event) => update('createDraftPr', event.target.checked) }), h('span', null, x.draftPr)),
+          h('label', { className: 'lf-check' }, h('input', { type: 'checkbox', checked: Boolean(value.watchChecks), disabled: busy || value.mode !== 'github', onChange: (event) => update('watchChecks', event.target.checked) }), h('span', null, x.watchChecks)),
+          h('label', { className: 'lf-check' }, h('input', { type: 'checkbox', checked: Boolean(value.createIssue), disabled: busy || value.mode !== 'github', onChange: (event) => update('createIssue', event.target.checked) }), h('span', null, x.createIssue))),
+        h('p', { className: 'lf-hint' }, x.noMerge),
+        h(Button, { icon: 'save', busy: busy, disabled: busy, onClick: save }, x.deliverySaved));
+    }
+
+    function DeliveryRunCard(props) {
+      const x = extraCopy();
+      const run = props.run;
+      const delivery = run && (run.delivery || run.deliveryStatus) || null;
+      const [busy, setBusy] = useState('');
+      const [error, setError] = useState('');
+      const status = delivery && typeof delivery === 'object' ? delivery : {};
+      const active = Boolean(status.status && status.status !== 'not_delivered' && status.status !== 'idle');
+      async function call(kind) {
+        if (busy) return;
+        setBusy(kind); setError('');
+        try {
+          if (kind === 'deliver') await props.onDeliver?.(run.id);
+          else if (kind === 'refresh') await props.onRefreshDelivery?.(run.id);
+          else await props.onCreateIssue?.(run.id);
+        } catch (err) { setError(extraRpcUnavailable(err) ? x.deliveryUnavailable + ' ' + errorMessage(err) : errorMessage(err)); }
+        finally { setBusy(''); }
+      }
+      return h('section', { className: 'lf-card lf-extra-panel', 'data-lf-delivery-run': 'true' },
+        h('h3', null, x.deliveryStatus + ' · ' + (active ? readableValue(status.status) : x.deliveryNotRun)),
+        error ? h('div', { className: 'lf-banner lf-banner-error', role: 'alert' }, h('span', null, error)) : null,
+        active ? h('div', { className: 'lf-kv-grid' },
+          h('div', null, h('span', { className: 'lf-kv-label' }, x.deliveryMode), h('div', null, readableValue(status.mode || status.modeName || '—'))),
+          h('div', null, h('span', { className: 'lf-kv-label' }, x.deliveryBranch), h('div', { className: 'lf-mono' }, readableValue(status.branch || '—'))),
+          h('div', null, h('span', { className: 'lf-kv-label' }, x.deliveryPr), h('div', null, readableValue(status.prUrl || status.pullRequestUrl || status.pr || '—'))),
+          h('div', null, h('span', { className: 'lf-kv-label' }, x.deliveryChecks), h('div', null, readableValue(status.checks || status.ci || '—')))) : null,
+        h('div', { className: 'lf-row-actions' },
+          h(Button, { size: 'sm', icon: 'upload', busy: busy === 'deliver', disabled: Boolean(busy), onClick: () => call('deliver') }, x.deliverNow),
+          active ? h(Button, { size: 'sm', icon: 'refresh', busy: busy === 'refresh', disabled: Boolean(busy), onClick: () => call('refresh') }, x.refreshDelivery) : null,
+          active ? h(Button, { size: 'sm', icon: 'message', busy: busy === 'issue', disabled: Boolean(busy), onClick: () => call('issue') }, x.deliveryIssue) : null),
+        props.permissions !== undefined ? h('p', { className: 'lf-hint lf-break' }, x.deliveryPermissions + ': ' + readableValue(props.permissions)) : null,
+        h('p', { className: 'lf-hint' }, x.noMerge));
     }
 
     function Page() {
@@ -3419,6 +4342,23 @@ window.__ModuleLoader__.load({
         notify(t.settings.detected, 'success');
         return list;
       }
+      async function handleDuplicatePlan(planId) {
+        const copy = await rpc('duplicatePlan', { planId: planId });
+        notify(extraCopy().draftCopied, 'success');
+        await requestState(selectedRef.current, { silent: true, force: true });
+        return copy;
+      }
+      async function handleDuplicateRun(runId) {
+        const copy = await rpc('duplicateRun', { runId: runId });
+        notify(extraCopy().draftCopied, 'success');
+        await requestState(selectedRef.current, { silent: true, force: true });
+        return copy;
+      }
+      async function handleDeliveryOp(runId, op) {
+        await rpc(op, { runId: runId });
+        notify(extraCopy().deliveryDone, 'success');
+        await requestState(runId, { silent: true, force: true });
+      }
 
       useEffect(function () {
         mountedRef.current = true;
@@ -3484,6 +4424,7 @@ window.__ModuleLoader__.load({
       const pendingTotal = (data.pendingGates || []).length;
       const tabDefs = [
         { id: 'desk', label: t.tabs.desk, badge: pendingTotal },
+        { id: 'inbox', label: t.tabs.inbox || extraCopy().inboxTitle, badge: pendingTotal },
         { id: 'runs', label: t.tabs.runs, badge: 0 },
         { id: 'settings', label: t.tabs.settings, badge: 0 },
       ];
@@ -3518,7 +4459,14 @@ window.__ModuleLoader__.load({
       if (tab === 'runs') {
         panel = h(RunsTable, {
           data: data, onOpen: selectRun, onDeleteRun: handleDeleteRun,
+          onDuplicateRun: handleDuplicateRun,
           onCreate: function () { openCreate(null); },
+        });
+      } else if (tab === 'inbox') {
+        panel = h(InboxPanel, {
+          data: data,
+          onOpenGate: function (runId) { return selectRun(runId); },
+          onRefresh: manualRefreshState,
         });
       } else if (tab === 'settings') {
         panel = h(React.Fragment, null,
@@ -3531,10 +4479,15 @@ window.__ModuleLoader__.load({
         panel = h(OrchestrationPage, {
           data: data, selectedRunId: selectedRunId, selectedRun: selectedRun, detailLoading: detailLoading,
           onSelectRun: selectRun, onOpenCreate: function () { openCreate(null); },
-          onStartExisting: handleStartExisting, onDeletePlan: handleDeletePlan,
+            onStartExisting: handleStartExisting, onDeletePlan: handleDeletePlan,
+          onDuplicatePlan: handleDuplicatePlan, onDuplicateRun: handleDuplicateRun,
           onControl: handleControl, onDeleteRun: handleDeleteRun,
           onApprove: handleApproveGate, onReject: handleRejectGate,
           onReadArtifact: handleReadArtifact, onRefresh: manualRefreshState, onDiagnostics: handleDiagnostics,
+          onNotify: function (text, kind) { setToast({ id: Date.now() + Math.random(), text: text, kind: kind || 'success' }); },
+          onDeliver: function (runId) { return handleDeliveryOp(runId, 'deliverRun'); },
+          onRefreshDelivery: function (runId) { return handleDeliveryOp(runId, 'refreshDelivery'); },
+          onCreateIssue: function (runId) { return handleDeliveryOp(runId, 'createDeliveryIssue'); },
         });
       }
 

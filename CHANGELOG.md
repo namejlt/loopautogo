@@ -1,5 +1,107 @@
 # Changelog
 
+## 0.4.0 — 2027-01-01
+
+### Added
+
+- **模板参数与每计划执行配置**：创建弹窗按模板声明的 `variables` 渲染参数表单，仅提交该模板声明的变量；
+  RPC `generatePlan.variables` / 工具 `plan_from_conversation.variables` 沿用 0.3.0 校验。创建时可选填每计划的
+  `model`、`effort`，冻结在 `workflow.execution`；`state.providers` 现在携带各 provider 的安全
+  `capabilities`（freeform 模型、Effort 取值、explicit 支持）。显式请求未声明的模型/Effort 会在执行或
+  重跑前以 `MODEL_UNSUPPORTED` / `EFFORT_UNSUPPORTED` 拒绝；`mock` 以 requested/applied 回显，
+  `dsh` provider 明确拒绝显式模型/Effort，不使用 `--model` 猜测透传。新增
+  `test/adapters-capabilities.test.js` 等覆盖。
+- **启动预设与草稿复制**：设置页可把计划/运行保存为启动预设（`savePreset`，存 `presets.json`，冻结
+  workflow，不保存输出、节点状态、凭据或源对象引用）；`launchPreset` 仅生成新草稿计划（`draft:true`），
+  **不自动启动**；`duplicatePlan`/`duplicateRun` 同样只产生未启动草稿。RPC `listPresets`/`deletePreset`，
+  模型工具没有这些动作。
+- **节点重跑**：`previewNodeRerun` → `rerunNode`，仅 agent 节点；预览返回 `previewId`、`resetNodeIds`
+  （目标及全部下游闭包）、`affectedNodes`、`retainedNodes`、`invalidatedApprovals`、
+  `writeSideEffects:{requiresConfirmation,reasons}`、`expiresAt`。预览凭证仅内存、5 分钟、单次使用；
+  写节点/脚本/共享工作区需 `confirmed:true`。确认后是一次新 attempt：旧产物只读保留
+  （`active:false`、`inactiveReason:"node-rerun"`），待决审批作废不自动通过，模型/Effort 变化清除旧会话绑定，
+  预算不重置，旧分支归档保留，不回滚源分支/用户提交/外部副作用。界面提供重跑弹窗与副作用确认。
+- **只读预检**：`preflightPlan({planId})` 仅对已有草稿计划可用，不调用模型、不写工作区；检查工作目录、
+  Git 仓库/分支/HEAD/未提交改动/锁文件/未完成操作、执行器安装与启用、显式模型/Effort 能力、Token 预算与
+  超时；`dirty`、锁文件等为警告而非新增阻断。`startRun` 会把预检结果保存到 `run.preflight`。
+- **结构化失败摘要**：节点失败写 `schemaVersion:1` 的 `failureSummary`（`kind/code/category/title/reason`、
+  `retry`、`evidence`、`suggestions` 及可选 `rawError`），运行级保留首个失败摘要，原始错误和产物不被替换；
+  页面展示原因、影响、建议并可从摘要进入重跑预览。
+- **审批收件箱与页面存活期浏览器通知**：`approvalInbox({status:'pending'|'all'})` 从权威 run 派生待审关口
+  （`waitingMs`、`risk`、`checklist`、产物等），归档不隐藏、无批量批准。设置 `notifications.browser`
+  默认 false，用户点击启用并授权后仅在页面存活、轮询发现新 pending 关口时发浏览器 `Notification`；
+  无 Service Worker、后台推送或离页送达承诺。
+- **交付（默认 local，GitHub 为显式 opt-in）**：设置 `delivery:{mode,remote,createDraftPr,createIssue,
+  watchChecks}` 默认 `local/origin/true/false/false`。只有显式配置 `github` 并对 `succeeded` 运行调用
+  `deliverRun` 才会以普通 `git push` 推送集成分支到 `loopautogo/<runId>` 并按运行标记复用/创建草稿 PR；
+  不自动快进原分支、不 ready、不合并、不 force；命令参数白名单拒绝 `--force*`/`--delete`/`--mirror`/
+  `--admin`/`--auto` 等。`refreshDelivery` 只读查询 PR/审阅/CI；`createDeliveryIssue` 仅在显式调用时创建/
+  复用 Issue，`deliverRun` 从不顺带创建。交付状态独立记于 `run.delivery`，失败只写原因码，不改变 run 成功
+  或删除本地提交与证据；模型工具没有交付/推送动作。
+- **历史查询、归档、置顶与清理**：`queryRuns({q,status,archived,limit,cursor})` 返回摘要与 keyset
+  `nextCursor/hasMore/total`；`archiveRun`/`restoreRun`/`pinRun` 仅改元数据。清理为
+  `previewCleanup({olderThanDays,keepPinned})`（默认 30 天、保留置顶、只读）→
+  `cleanupRuns({candidateIds,confirmToken})`（token 5 分钟、单次使用）两步，逐项复核并返回
+  `deleted`/`skipped[{id,reason}]`；不自动清理，删除运行不删除审计。
+- **节点日志**：`getNodeLog` 按需返回当前输出/stderr（运行中回退有界 `liveLog`），脱敏、去 ANSI、
+  上限 120 KiB 并报告截断与原始字节数。
+- **追加式审计**：`src/audit.js` 写 `$DSH_HOME/loopautogo/audit/YYYY-MM-DD.jsonl`，覆盖
+  `gate.approved`/`gate.rejected`/`node.rerun`/`run.cleanup`/`delivery.*`，每条带
+  `previousHash/hash` 哈希链；敏感键替为 `[REDACTED]`，prompt/输出等大字段不落审计，`details` 超长截断。
+- **可编程扩展与 DSH 投影边界**：`src/extensions.js` 提供受信任进程内 `ExtensionRegistry`
+  （`provider`/`notifier`/`artifactCollector` 注册校验与错误隔离）；`src/dsh-projection.js` 的
+  `projectRunForDsh(run)` 输出深冻结只读 DTO（`schemaVersion:1`、`readOnly:true`），丢弃 prompt、输出、
+  事件、绝对路径与凭据。两者当前为代码级模块与测试覆盖，**未接入 RPC、模型工具、页面或 `ctx.jobs`**。
+
+### Changed
+
+- 版本与兼容声明升级为 `0.4.0`；`engines.dsh` 为 `^0.3.0-rc.5 || ^0.4.0-rc.2`；插件入口改用
+  `ctx.inject('connection:authentication')`，在真实 DSH `0.4.0-rc.2` 隔离 profile 中加载、侧栏/面板渲染、
+  RPC 与页面流程均验收通过（仅 mock 执行器，见 Validation）。旧设置/模板/计划/运行继续加载，新字段取
+  默认值，不自动改写用户已保存的旧设置，不自动迁移或删除运行。
+- 页面新增模板参数、模型/Effort 输入、预设与草稿复制、重跑弹窗、预检入口、失败摘要、审批收件箱与通知
+  开关、交付面板、历史筛选/归档/置顶/清理预览、节点日志按需加载；审批仍只走原 `approveGate` 路径。
+- 0.3.1 文档中“0.4 不兼容”的表述过时：兼容范围与本轮证据改由
+  [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)、[docs/VALIDATION.md](docs/VALIDATION.md) 说明。
+
+### Fixed
+
+- 适配 DSH `0.4.0-rc.2` 的插件认证/加载接口与依赖声明，修正旧文档将其描述为完全不兼容的过时结论。
+- 严格拒绝未声明的 provider 模型/Effort，避免把不支持的参数当作已生效传递；provider 不可探测时保留
+  provider 并附 `capabilityWarning`，不编造能力。
+- 审批/重跑/交付/清理的写入身份以 DSH admission 为准，忽略请求体中的 `actor`/`decidedBy` 标签；旧本地
+  通道标为 `unverified-local`，不冒充可验证 peer。
+
+### Security
+
+- 交付命令经白名单与禁止参数校验，`execFile` 无 shell、禁用交互提示、有界超时/输出，错误信息脱敏；
+  交付设置白名单不包含 Token/密码/私钥，不自称完成 GitHub 登录。默认 local，不 force、不自动合并、
+  不自动创建 Issue/PR（草稿 PR 仅在显式启用并触发交付后）。
+- 重跑预览凭证短时、单次、绑定同一 run/node/changes；写节点/脚本/共享工作区需额外确认；旧审批作废，
+  下游人工 gate 必须重新批准，不把旧审批继承给新 attempt。
+- 审计脱敏并哈希链，但属于本地可重写文件，不是不可抵赖外部存证；不替代仓库/主机访问控制。
+- 扩展不接受字符串/URL/模块路径加载代码，无 RPC/工具入口；收件箱只读、无批量批准；清理不自动执行。
+
+### Validation
+
+- `npm run check` 语法检查全绿（含 `client.js`）；定向运行 `test/delivery.test.js` 33/33、
+  `test/backend-integration.test.js` 7/7、`test/v04-hardening.test.js` 26/26（fake runner，不代表真实
+  GitHub/gh 写操作）。
+- `npm test`（`--test-concurrency=2`，spec）最终实跑总 **188**、**187 pass / 1 fail**：唯一失败为
+  `published repository index pins an exact Git commit for current version`，原因是 `index.json` 仍为
+  0.3.1；须提交 0.4.0 代码后运行 `npm run market:index` 重建精确 commit 的索引再复测。代码冻结前为 185 项
+  通过，其后补充了 RPC model/effort 能力投影与 `getNodeLog` 的测试/实现；索引重建前不宣称 188/188 全绿
+  或索引已是 0.4.0（记录见 [docs/VALIDATION.md](docs/VALIDATION.md) §2，最终索引状态由 lead 再确认）。
+- 真实 DSH `0.4.0-rc.2` 隔离 profile（`DSH_HOME` 位于 `.tmp`，linked plugin `dsh-loopautogo 0.4.0`）：
+  加载与面板渲染；页面用 mock 创建标准 6 节点计划并立即启动，模型 `mock-ui-model`、Effort `high`，RPC
+  `getPlan/getRun` 冻结 `execution` 且 architect requested/applied 一致；标准流程 5/6 到人工验收，
+  通过后 `succeeded` 6/6、生成 `FINAL_REPORT.md` 与 11 个 active 产物；`approvalInbox` total 1 且含
+  `waitingMs/risk/checklist`；保存预设后“使用预设”仅新增草稿（plans 2、runs 1）；节点重跑打开并成功
+  `previewNodeRerun`（下游闭包与副作用确认），未实际确认重跑；重启隔离 host 后 `state` 仍为 `runs=1`、
+  `plans=2`、`preset=1` 且 run `succeeded`，真实 UI“加载节点日志”显示 architect 940 字节脱敏输出
+  （`getNodeLog`，`backend-integration` 7/7 覆盖）。未做真实模型、浏览器通知授权/离页送达、真实 GitHub
+  远端或 `gh` 写操作。
+
 ## 0.3.1 — 2026-12-27
 
 - **Read-only isolation**: Git read nodes run in a disposable independent local clone (single-branch,

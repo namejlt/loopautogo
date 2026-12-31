@@ -10,7 +10,8 @@ const MAX_BODY_BYTES = 512 * 1024;
 export function createRpcHandler({ engine, getConnection }) {
   return async function loopautogoRpc(req, res) {
     try {
-      if (!authorize(req, res, getConnection?.())) return;
+      const actor = authorize(req, res, getConnection?.());
+      if (!actor) return;
       if (req.method !== 'POST') {
         writeJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '仅支持 POST' } });
         return;
@@ -30,7 +31,7 @@ export function createRpcHandler({ engine, getConnection }) {
         writeJson(res, error.status ?? 400, { ok: false, error: { code: error.code ?? 'BAD_REQUEST', message: error.message } });
         return;
       }
-      const value = await dispatch(engine, body);
+      const value = await dispatch(engine, body, actor);
       writeJson(res, 200, { ok: true, value });
     } catch (error) {
       const normalized = asLoopAutoGoError(error);
@@ -41,7 +42,7 @@ export function createRpcHandler({ engine, getConnection }) {
   };
 }
 
-async function dispatch(engine, body) {
+async function dispatch(engine, body, actor) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new LoopAutoGoError('请求体必须是 JSON 对象', { code: 'BAD_REQUEST' });
   }
@@ -80,6 +81,11 @@ async function dispatch(engine, body) {
         workspace: optionalString(body.workspace, 'workspace', 1000),
         template: optionalString(body.template, 'template', 40),
         provider: optionalString(body.provider, 'provider', 40),
+        // Per-plan execution overrides are validated against the selected
+        // provider's declared capabilities by the planner/engine. Never pass
+        // arbitrary values through without the same bounds as the tool API.
+        model: optionalString(body.model, 'model', 160),
+        effort: optionalString(body.effort, 'effort', 40),
         includeApproval: body.includeApproval !== false,
         ...(body.variables && typeof body.variables === 'object' && !Array.isArray(body.variables) ? { variables: body.variables } : {}),
         maxParallel: body.maxParallel,
@@ -93,14 +99,17 @@ async function dispatch(engine, body) {
       return engine.control(requireString(body.runId, 'runId'), requireString(body.op, 'op'));
     case 'approveGate':
       return engine.approveGate(requireString(body.runId, 'runId'), requireString(body.nodeId, 'nodeId'), optionalString(body.comment, 'comment', 4000),
-        Array.isArray(body.checkedItems) ? { checkedItems: body.checkedItems.map(String) } : {});
+        { ...(Array.isArray(body.checkedItems) ? { checkedItems: body.checkedItems.map(String) } : {}), actor });
     case 'rejectGate':
       return engine.rejectGate(requireString(body.runId, 'runId'), requireString(body.nodeId, 'nodeId'), {
         targetNodeId: optionalString(body.targetNodeId, 'targetNodeId', 80),
         comment: optionalString(body.comment, 'comment', 4000),
+        actor,
       });
     case 'readArtifact':
       return engine.readArtifact(requireString(body.runId, 'runId'), requireString(body.artifactId, 'artifactId'));
+    case 'getNodeLog':
+      return engine.getNodeLog(requireString(body.runId, 'runId'), requireString(body.nodeId, 'nodeId'));
     case 'saveSettings':
       if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) {
         throw new LoopAutoGoError('settings 必须是对象', { code: 'BAD_REQUEST' });
@@ -112,44 +121,140 @@ async function dispatch(engine, body) {
       return engine.deletePlan(requireString(body.planId, 'planId'));
     case 'deleteRun':
       return engine.deleteRun(requireString(body.runId, 'runId'));
+    case 'listPresets':
+      return engine.listPresets();
+    case 'savePreset':
+      return engine.savePreset({
+        ...(body.presetId ? { id: optionalString(body.presetId, 'presetId', 60) } : {}),
+        title: optionalString(body.title, 'title', 120) ?? '',
+        ...(body.description !== undefined ? { description: optionalString(body.description, 'description', 500) } : {}),
+        ...(body.workflow !== undefined ? { workflow: body.workflow } : {}),
+        ...(body.planId !== undefined ? { planId: requireString(body.planId, 'planId') } : {}),
+        ...(body.runId !== undefined ? { runId: requireString(body.runId, 'runId') } : {}),
+        ...(body.source && typeof body.source === 'object' ? { source: body.source } : {}),
+      });
+    case 'deletePreset':
+      return engine.deletePreset(requireString(body.presetId, 'presetId'));
+    case 'launchPreset':
+      return engine.launchPreset(requireString(body.presetId, 'presetId'), { start: body.start === true });
+    case 'duplicatePlan':
+      return engine.duplicatePlan(requireString(body.planId, 'planId'), { title: optionalString(body.title, 'title', 120) });
+    case 'duplicateRun':
+      return engine.duplicateRun(requireString(body.runId, 'runId'), { title: optionalString(body.title, 'title', 120) });
+    case 'previewNodeRerun':
+      return engine.previewNodeRerun(requireString(body.runId, 'runId'), requireString(body.nodeId, 'nodeId'),
+        body.changes && typeof body.changes === 'object' ? body.changes : {});
+    case 'rerunNode':
+      return engine.rerunNode(requireString(body.runId, 'runId'), requireString(body.nodeId, 'nodeId'),
+        body.changes && typeof body.changes === 'object' ? body.changes : {}, {
+          previewId: optionalString(body.previewId, 'previewId', 128),
+          confirmed: body.confirmed === true,
+          actor,
+        });
+    case 'approvalInbox':
+      return engine.approvalInbox({ ...(body.status !== undefined ? { status: optionalString(body.status, 'status', 40) } : {}) });
+    case 'queryRuns':
+      return engine.queryRuns({
+        ...(body.cursor !== undefined ? { cursor: optionalString(body.cursor, 'cursor', 512) } : {}),
+        ...(body.status !== undefined ? { status: optionalString(body.status, 'status', 40) } : {}),
+        ...(body.q !== undefined ? { q: optionalString(body.q, 'q', 200) } : {}),
+        ...(body.archived !== undefined ? { archived: body.archived } : {}),
+        ...(body.limit !== undefined ? { limit: body.limit } : {}),
+      });
+    case 'archiveRun':
+      return engine.archiveRun(requireString(body.runId, 'runId'));
+    case 'restoreRun':
+      return engine.restoreRun(requireString(body.runId, 'runId'));
+    case 'pinRun':
+      return engine.pinRun(requireString(body.runId, 'runId'), body.pinned !== false);
+    case 'previewCleanup':
+      return engine.previewCleanup({
+        ...(body.olderThanDays !== undefined ? { olderThanDays: body.olderThanDays } : {}),
+        ...(body.keepPinned !== undefined ? { keepPinned: body.keepPinned } : {}),
+      });
+    case 'cleanupRuns':
+      return engine.cleanupRuns({ candidateIds: body.candidateIds, confirmToken: body.confirmToken }, { actor });
+    case 'preflightPlan':
+      return engine.preflightPlan(requireString(body.planId, 'planId'));
+    case 'deliverRun':
+      return engine.deliverRun(requireString(body.runId, 'runId'), { actor });
+    case 'refreshDelivery':
+      return engine.refreshDelivery(requireString(body.runId, 'runId'), { actor });
+    case 'createDeliveryIssue':
+      return engine.createDeliveryIssue(requireString(body.runId, 'runId'), {
+        title: optionalString(body.title, 'title', 200),
+        body: optionalString(body.body, 'body', 20000),
+      }, { actor });
     default:
       throw new LoopAutoGoError(`未知 action：${String(action ?? '')}`, { code: 'UNKNOWN_ACTION', status: 400 });
   }
 }
 
 function authorize(req, res, connection) {
-  const rejection = connectionAdmission(req, connection);
+  const admission = connectionAdmission(req, connection);
+  const rejection = admission.rejection;
   if (rejection !== undefined) {
     writeJson(res, typeof rejection === 'number' ? rejection : 403, {
       ok: false, error: { code: 'UNAUTHORIZED', message: 'DSH Host 未允许该请求' },
     });
-    return false;
+    return null;
   }
   if (!isSameOriginLoopback(req)) {
     writeJson(res, 403, { ok: false, error: { code: 'FORBIDDEN_ORIGIN', message: '仅接受本机同源的 loopautogo 管理请求' } });
-    return false;
+    return null;
   }
-  return true;
+  return admission.actor;
 }
 
 function connectionAdmission(request, connection) {
-  if (connection === undefined || connection === null) return 503;
+  const denied = (code) => ({ rejection: code, actor: null });
+  if (connection === undefined || connection === null) return denied(503);
   try {
     if (typeof connection.admit === 'function') {
       const admission = connection.admit(request);
       if (admission && typeof admission === 'object') {
-        if ('rejection' in admission) return admission.rejection ?? 403;
-        if ('peer' in admission) return undefined;
+        if ('rejection' in admission) return denied(admission.rejection ?? 403);
+        // The host may already have normalized a verified caller. Never read
+        // identity from the HTTP body: only the admission object is trusted.
+        const verified = admission.actor;
+        if (verified && typeof verified === 'object'
+          && ['host-peer', 'host-user'].includes(verified.kind) && verified.verified === true) {
+          return {
+            actor: Object.freeze({
+              kind: verified.kind,
+              principalKind: typeof verified.principalKind === 'string' && verified.principalKind
+                ? verified.principalKind.slice(0, 80) : 'unknown',
+              peerId: typeof verified.peerId === 'string' ? verified.peerId.slice(0, 200) : '',
+              ...(typeof verified.source === 'string' && verified.source ? { source: verified.source.slice(0, 120) } : {}),
+              verified: true,
+            }),
+          };
+        }
+        if ('peer' in admission) {
+          const peer = admission.peer;
+          if (peer && typeof peer === 'object') {
+            const principalKind = typeof peer.principalKind === 'string' && peer.principalKind ? peer.principalKind.slice(0, 80) : 'unknown';
+            const peerId = typeof peer.peerId === 'string' && peer.peerId ? peer.peerId.slice(0, 200)
+              : typeof peer.id === 'string' && peer.id ? peer.id.slice(0, 200) : '';
+            // An empty peer object is not an identity. It must never become
+            // a verified actor merely because the host admitted the request.
+            if (peerId) return { actor: Object.freeze({ kind: 'host-peer', principalKind, peerId, verified: true }) };
+          }
+          // Admission without a verifiable peer identity is not an authenticated actor.
+          return { actor: Object.freeze({ kind: 'unverified-local', verified: false }) };
+        }
       }
-      return 503;
+      return denied(503);
     }
     if (typeof connection.requestRejection === 'function') {
-      return connection.requestRejection(request) ?? undefined;
+      const rejection = connection.requestRejection(request) ?? undefined;
+      if (rejection !== undefined) return denied(rejection);
+      return { actor: Object.freeze({ kind: 'unverified-local', verified: false }) };
     }
   } catch {
-    return 503;
+    return denied(503);
   }
-  return 503;
+  return denied(503);
 }
 
 export function isSameOriginLoopback(request) {

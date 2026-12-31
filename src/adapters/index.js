@@ -14,17 +14,321 @@ const DEFAULT_COMMANDS = {
 };
 const VERSION_TIMEOUT_MS = 5000;
 const MAX_PROMPT_FOR_OPENCODE_ARGV = 16000;
+const PROVIDER_ID_RE = /^[a-z][a-z0-9][a-z0-9_-]{1,47}$/;
+const RESERVED_PROVIDER_IDS = new Set(['auto', 'mock', ...PROVIDER_IDS]);
+
+// Only capabilities that were actually wired and confirmed against the CLI
+// help/source belong here. `claude-code` accepted `--effort <level>` in its
+// help (low/medium/high/xhigh/max). `codex` has no dedicated effort flag,
+// `opencode --variant` is provider-specific and DSH headless has neither
+// `--model` nor `--effort`; those stay undeclared instead of being guessed.
+const BUILTIN_CAPABILITIES = {
+  mock: () => ({
+    models: { kind: 'freeform', values: [], default: 'deterministic-local' },
+    efforts: { values: [] },
+    supportsModel: true,
+    supportsEffort: true,
+    resume: false,
+    permissionOptions: [],
+  }),
+  'claude-code': () => ({
+    models: { kind: 'freeform', values: [] },
+    efforts: { values: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    supportsModel: true,
+    supportsEffort: true,
+    resume: true,
+    permissionOptions: [...(PROVIDER_PERMISSION_OPTIONS['claude-code'] ?? [])],
+  }),
+  codex: () => ({
+    models: { kind: 'freeform', values: [] },
+    efforts: { values: [] },
+    supportsModel: true,
+    supportsEffort: false,
+    resume: true,
+    permissionOptions: [...(PROVIDER_PERMISSION_OPTIONS.codex ?? [])],
+  }),
+  opencode: () => ({
+    models: { kind: 'freeform', values: [] },
+    efforts: { values: [] },
+    supportsModel: true,
+    supportsEffort: false,
+    resume: true,
+    permissionOptions: [...(PROVIDER_PERMISSION_OPTIONS.opencode ?? [])],
+  }),
+  dsh: () => ({
+    // Headless DSH runs the profile's own model route: no model/effort flag.
+    // Historical `providers.dsh.model` values remain loadable, but the honest
+    // applied model is the profile default (see planExecution degradation).
+    models: { kind: 'enumerated', values: [], default: 'profile-default' },
+    efforts: { values: [] },
+    supportsModel: false,
+    supportsEffort: false,
+    resume: true,
+    permissionOptions: [...(PROVIDER_PERMISSION_OPTIONS.dsh ?? [])],
+  }),
+};
+
+function providerLabel(id) {
+  return PROVIDER_LABELS[id] ?? id;
+}
+
+/**
+ * Declared execution capabilities for a built-in provider. `config` is accepted
+ * for forward-compatible per-config narrowing; built-ins currently declare the
+ * same confirmed capability set regardless of configuration.
+ */
+export function capabilitiesFor(id, config) {
+  void config;
+  const factory = BUILTIN_CAPABILITIES[id];
+  if (!factory || id === 'auto') {
+    throw new LoopAutoGoError(`未知执行器：${id}`, { code: 'UNKNOWN_PROVIDER' });
+  }
+  return { id, ...factory() };
+}
+
+function normalizeCapabilityShape(raw, id) {
+  const invalid = (message) => new LoopAutoGoError(`执行器扩展 ${id} 的能力声明无效：${message}`, { code: 'INVALID_CAPABILITIES' });
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('capabilities 必须是对象或返回对象的函数');
+  const allowed = new Set(['models', 'efforts', 'supportsModel', 'supportsEffort', 'resume', 'permissionOptions']);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) throw invalid(`不支持的字段 ${key}`);
+  }
+  const models = raw.models;
+  if (!models || typeof models !== 'object' || Array.isArray(models)) throw invalid('缺少 models 声明');
+  if (!['freeform', 'enumerated'].includes(models.kind)) throw invalid('models.kind 必须是 freeform 或 enumerated');
+  const modelValues = models.values ?? [];
+  if (!Array.isArray(modelValues) || modelValues.some((value) => typeof value !== 'string' || !value.trim())) {
+    throw invalid('models.values 必须是字符串数组');
+  }
+  if (models.kind === 'freeform' && modelValues.length) throw invalid('freeform 模型不能声明枚举值');
+  if (models.kind === 'enumerated' && !modelValues.length) throw invalid('enumerated 模型必须列出至少一个可用值');
+  if (models.default !== undefined && (typeof models.default !== 'string' || !models.default.trim())) throw invalid('models.default 必须是非空字符串');
+  const efforts = raw.efforts ?? { values: [] };
+  if (!efforts || typeof efforts !== 'object' || Array.isArray(efforts)) throw invalid('efforts 必须是对象');
+  for (const key of Object.keys(efforts)) {
+    if (!['values', 'default'].includes(key)) throw invalid(`efforts 不支持字段 ${key}`);
+  }
+  const effortValues = efforts.values ?? [];
+  if (!Array.isArray(effortValues) || effortValues.some((value) => typeof value !== 'string' || !value.trim())) {
+    throw invalid('efforts.values 必须是字符串数组');
+  }
+  if (efforts.default !== undefined) {
+    if (typeof efforts.default !== 'string' || !efforts.default.trim()) throw invalid('efforts.default 必须是非空字符串');
+    if (effortValues.length && !effortValues.includes(efforts.default)) throw invalid('efforts.default 必须在 efforts.values 中');
+  }
+  const permissionOptions = raw.permissionOptions ?? [];
+  if (!Array.isArray(permissionOptions) || permissionOptions.some((value) => typeof value !== 'string' || !value.trim())) {
+    throw invalid('permissionOptions 必须是字符串数组');
+  }
+  return {
+    id,
+    models: {
+      kind: models.kind,
+      values: [...modelValues],
+      ...(models.default !== undefined ? { default: models.default } : {}),
+    },
+    efforts: {
+      values: [...effortValues],
+      ...(efforts.default !== undefined ? { default: efforts.default } : {}),
+    },
+    supportsModel: raw.supportsModel === true,
+    supportsEffort: raw.supportsEffort === true,
+    resume: raw.resume === true,
+    permissionOptions: [...permissionOptions],
+  };
+}
+
+function customCapabilities(custom, config) {
+  const raw = typeof custom.capabilities === 'function' ? custom.capabilities(config ?? {}) : custom.capabilities;
+  return normalizeCapabilityShape(raw, custom.id);
+}
+
+function normalizeRequestedText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * Pure request planner shared by runAgentProvider and tests. Splits the
+ * requested model/effort into what may be passed to the CLI and what must be
+ * reported as a degradation. A value that originates from settings defaults
+ * (`config.model` / `config.effort`) never throws: DSH's historical model
+ * setting must stay loadable, so it is ignored and reported instead. Only an
+ * explicit request (a caller-supplied value that differs from the settings
+ * value) for an undeclared capability is refused with MODEL_UNSUPPORTED /
+ * EFFORT_UNSUPPORTED before any process is spawned.
+ */
+export function planExecution(provider, config = {}, { model, effort } = {}) {
+  return planWithCapabilities(provider, config, capabilitiesFor(provider, config), { model, effort });
+}
+
+function planWithCapabilities(provider, config, caps, { model, effort } = {}) {
+  const cfgModel = normalizeRequestedText(config.model);
+  const cfgEffort = normalizeRequestedText(config.effort);
+  const argModel = normalizeRequestedText(model);
+  const argEffort = normalizeRequestedText(effort);
+  const explicitModel = Boolean(argModel && argModel !== cfgModel);
+  const explicitEffort = Boolean(argEffort && argEffort !== cfgEffort);
+  const requestedModel = argModel || cfgModel;
+  const requestedEffort = argEffort || cfgEffort;
+  const degradation = [];
+  const label = providerLabel(provider);
+
+  let modelForCli = '';
+  if (requestedModel) {
+    const enumeratedMismatch = caps.models.kind === 'enumerated'
+      && caps.models.values.length > 0
+      && !caps.models.values.includes(requestedModel);
+    const allowed = caps.supportsModel && !enumeratedMismatch;
+    if (allowed) modelForCli = requestedModel;
+    else if (explicitModel) {
+      throw new LoopAutoGoError(`执行器 ${label} 不支持请求的模型 "${requestedModel}"`, { code: 'MODEL_UNSUPPORTED' });
+    } else {
+      degradation.push({
+        code: 'MODEL_NOT_SUPPORTED',
+        message: caps.supportsModel
+          ? `执行器 ${label} 不支持模型 "${requestedModel}"，已忽略该模型，实际按 ${caps.models.default ?? 'provider-default'} 运行`
+          : `执行器 ${label} 不支持模型选择，已忽略请求的模型 "${requestedModel}"，实际按 ${caps.models.default ?? 'provider-default'} 运行`,
+      });
+    }
+  }
+
+  let effortForCli = '';
+  if (requestedEffort) {
+    const valueMismatch = caps.efforts.values.length > 0 && !caps.efforts.values.includes(requestedEffort);
+    const allowed = caps.supportsEffort && !valueMismatch;
+    if (allowed) effortForCli = requestedEffort;
+    else if (explicitEffort) {
+      const detail = caps.supportsEffort ? `（可用值：${caps.efforts.values.join(', ')}）` : '';
+      throw new LoopAutoGoError(`执行器 ${label} 不支持请求的推理强度 "${requestedEffort}"${detail}`, { code: 'EFFORT_UNSUPPORTED' });
+    } else {
+      degradation.push({
+        code: 'EFFORT_NOT_SUPPORTED',
+        message: caps.supportsEffort
+          ? `执行器 ${label} 不支持推理强度 "${requestedEffort}"，已忽略该设置`
+          : `执行器 ${label} 不支持推理强度设置，已忽略请求的强度 "${requestedEffort}"`,
+      });
+    }
+  }
+
+  return {
+    requested: {
+      provider,
+      model: requestedModel || null,
+      effort: requestedEffort || null,
+    },
+    modelForCli,
+    effortForCli,
+    appliedEffort: effortForCli || null,
+    defaultAppliedModel: caps.models.default ?? 'provider-default',
+    degradation,
+  };
+}
 
 export class AdapterRegistry {
   constructor() {
     this.cache = null;
     this.cacheKey = '';
     this.cacheAt = 0;
+    this.providers = new Map();
   }
 
   invalidate() {
     this.cache = null;
     this.cacheAt = 0;
+  }
+
+  capabilitiesFor(id, config) {
+    const custom = this.providers.get(id);
+    if (custom) return customCapabilities(custom, config ?? {});
+    return capabilitiesFor(id, config);
+  }
+
+  /**
+   * Register an in-process trusted provider adapter object. No string/module
+   * loading: `run` must already be a function. Built-in/reserved IDs and
+   * unknown descriptor fields are rejected so detection stays deterministic.
+   */
+  registerProvider(id, descriptor) {
+    if (typeof id !== 'string' || !PROVIDER_ID_RE.test(id)) {
+      throw new LoopAutoGoError(`执行器扩展 ID 不合法：${String(id)}（需匹配 ${PROVIDER_ID_RE}）`, { code: 'INVALID_PROVIDER_ID' });
+    }
+    if (RESERVED_PROVIDER_IDS.has(id)) {
+      throw new LoopAutoGoError(`执行器扩展 ID 为保留 ID：${id}`, { code: 'PROVIDER_ID_RESERVED' });
+    }
+    if (this.providers.has(id)) {
+      throw new LoopAutoGoError(`执行器扩展已注册：${id}`, { code: 'PROVIDER_EXISTS' });
+    }
+    const invalid = (message) => new LoopAutoGoError(`执行器扩展 ${id} 无效：${message}`, { code: 'INVALID_PROVIDER' });
+    if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor)) throw invalid('descriptor 必须是对象');
+    for (const key of Object.keys(descriptor)) {
+      if (!['label', 'description', 'capabilities', 'run'].includes(key)) throw invalid(`不支持的字段 ${key}`);
+    }
+    if (typeof descriptor.run !== 'function') throw invalid('run 必须是函数（不支持通过字符串/模块路径加载代码）');
+    if (descriptor.capabilities === undefined) throw invalid('缺少 capabilities 声明');
+    if (typeof descriptor.capabilities !== 'function') normalizeCapabilityShape(descriptor.capabilities, id);
+    const label = typeof descriptor.label === 'string' && descriptor.label.trim() ? descriptor.label.trim().slice(0, 80) : id;
+    const description = typeof descriptor.description === 'string' ? descriptor.description.trim().slice(0, 280) : '';
+    const record = Object.freeze({ id, label, description, capabilities: descriptor.capabilities, run: descriptor.run });
+    this.providers.set(id, record);
+    return this.getProvider(id);
+  }
+
+  unregisterProvider(id) {
+    return this.providers.delete(id);
+  }
+
+  getProvider(id) {
+    return this.providers.get(id) ?? null;
+  }
+
+  listProviders() {
+    return [...this.providers.values()].map((item) => ({ id: item.id, label: item.label, description: item.description }));
+  }
+
+  /**
+   * Non-spawning installation check. Built-in providers are located exactly the
+   * way `runAgentProvider` locates them (PATH / configured executable lookup
+   * only). Unlike `detectAll` this never executes `<cli> --version`, so a
+   * read-only preflight cannot produce observable side effects or block on a
+   * slow CLI. `installed` therefore means "an executable could be located";
+   * auth state stays unknown and version is not probed.
+   */
+  locateProvider(id, settings) {
+    const custom = this.providers.get(id);
+    if (custom) {
+      return {
+        id, label: custom.label, custom: true, probe: 'skipped',
+        installed: true, enabled: true, available: true, version: '', path: '', source: 'extension', reason: '',
+      };
+    }
+    const label = PROVIDER_LABELS[id] ?? id;
+    if (id === 'mock') {
+      return {
+        id, label, custom: false, probe: 'skipped',
+        installed: true, enabled: true, available: true, version: 'built-in', path: 'in-process', source: 'mock', reason: '',
+      };
+    }
+    const config = settings?.providers?.[id] ?? {};
+    const enabled = config.enabled !== false;
+    try {
+      const resolved = resolveProvider(id, config);
+      return {
+        id, label, custom: false, probe: 'skipped', installed: true, enabled, available: enabled,
+        version: '', path: resolved.displayPath ?? resolved.file ?? '', source: String(resolved.source ?? ''),
+        reason: enabled ? '' : '已在设置中禁用',
+      };
+    } catch (error) {
+      return {
+        id, label, custom: false, probe: 'skipped', installed: false, enabled, available: false,
+        version: '', path: '', source: '', reason: error?.message ?? String(error),
+      };
+    }
+  }
+
+  /** Non-spawning counterpart of `detectAll`: built-ins + mock, no CLI run. */
+  locateAll(settings) {
+    const entries = [this.locateProvider('mock', settings), ...PROVIDER_IDS.map((id) => this.locateProvider(id, settings))];
+    return entries;
   }
 
   async detectAll(settings, { force = false } = {}) {
@@ -102,6 +406,10 @@ export async function resolveProviderForNode(requested, settings, registry) {
   if (requested === 'mock') return 'mock';
   if (requested && requested !== 'auto') {
     const cfg = settings.providers?.[requested];
+    const custom = typeof registry?.getProvider === 'function' ? registry.getProvider(requested) : null;
+    if (custom && !cfg) {
+      return requested;
+    }
     if (!cfg) throw new LoopAutoGoError(`未知执行器：${requested}`, { code: 'UNKNOWN_PROVIDER' });
     if (cfg.enabled === false) throw new LoopAutoGoError(`执行器 ${PROVIDER_LABELS[requested] ?? requested} 已在设置中禁用`, { code: 'PROVIDER_DISABLED' });
     return requested;
@@ -114,17 +422,61 @@ export async function resolveProviderForNode(requested, settings, registry) {
   throw new LoopAutoGoError('没有可用的 Agent CLI。请安装并登录 Claude Code、Codex、OpenCode 或 DSH，或在设置中启用/指定可执行文件。', { code: 'NO_PROVIDER' });
 }
 
-export async function runAgentProvider({ provider, prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings, registry, onStdout, onStderr, onActivity, onSpawn, resumeSessionId }) {
+export async function runAgentProvider({
+  provider, prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings, registry,
+  onStdout, onStderr, onActivity, onSpawn, resumeSessionId, model, effort,
+}) {
   if (provider === 'mock') {
     try { onSpawn?.({ pid: null }); onActivity?.('mock'); } catch {}
-    return runMock({ prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings, onStdout });
+    const plan = planExecution('mock', settings.providers?.mock ?? {}, { model, effort });
+    const result = await runMock({ prompt, workspace, artifactDir, node, nodeDef, attempt, goal, signal, settings, onStdout });
+    const applied = { provider: 'mock', model: plan.modelForCli || plan.defaultAppliedModel, effort: plan.appliedEffort };
+    return { ...result, model: applied.model, requested: plan.requested, applied, degradation: plan.degradation };
   }
-  if (!PROVIDER_IDS.includes(provider)) throw new LoopAutoGoError(`不支持的执行器：${provider}`, { code: 'UNKNOWN_PROVIDER' });
+  const custom = registry && typeof registry.getProvider === 'function' ? registry.getProvider(provider) : null;
+  if (!custom && !PROVIDER_IDS.includes(provider)) throw new LoopAutoGoError(`不支持的执行器：${provider}`, { code: 'UNKNOWN_PROVIDER' });
   const config = settings.providers?.[provider] ?? {};
-  if (config.enabled === false) throw new LoopAutoGoError(`执行器 ${PROVIDER_LABELS[provider]} 已禁用`, { code: 'PROVIDER_DISABLED' });
-  const resolved = resolveProvider(provider, config);
+  if (config.enabled === false) throw new LoopAutoGoError(`执行器 ${providerLabel(provider)} 已禁用`, { code: 'PROVIDER_DISABLED' });
+  // Validate/plan before any provider resolution or spawn: an explicit request
+  // for an undeclared capability is refused, never silently passed or dropped.
+  const caps = custom ? registry.capabilitiesFor(provider, config) : capabilitiesFor(provider, config);
+  const plan = planWithCapabilities(provider, config, caps, { model, effort });
   const safeResume = typeof resumeSessionId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{5,127}$/.test(resumeSessionId) ? resumeSessionId : undefined;
-  const spec = buildInvocation(provider, { resolved, config, prompt, workspace, artifactDir, resumeSessionId: safeResume });
+  if (custom) {
+    const started = Date.now();
+    const customResult = await custom.run({
+      provider, prompt, workspace, artifactDir, config, node, nodeDef, attempt, goal, signal,
+      model: plan.modelForCli || undefined,
+      effort: plan.effortForCli || undefined,
+      resumeSessionId: safeResume,
+      requested: plan.requested,
+    });
+    if (!customResult || typeof customResult !== 'object' || typeof customResult.text !== 'string') {
+      throw new LoopAutoGoError(`扩展执行器 ${providerLabel(provider)} 未返回有效的 text 结果`, { code: 'PROTOCOL_ERROR' });
+    }
+    const reportedModel = typeof customResult.model === 'string' ? customResult.model.trim() : '';
+    const appliedModel = reportedModel || plan.modelForCli || plan.defaultAppliedModel;
+    return {
+      provider,
+      model: appliedModel,
+      exitCode: customResult.exitCode ?? 0,
+      text: customResult.text,
+      stderr: typeof customResult.stderr === 'string' ? customResult.stderr : '',
+      usage: customResult.usage ?? null,
+      terminal: customResult.terminal ?? true,
+      sessionId: customResult.sessionId ?? safeResume ?? null,
+      resumed: Boolean(safeResume),
+      durationMs: typeof customResult.durationMs === 'number' ? customResult.durationMs : Date.now() - started,
+      requested: plan.requested,
+      applied: { provider, model: appliedModel, effort: plan.appliedEffort },
+      degradation: plan.degradation,
+    };
+  }
+  const resolved = resolveProvider(provider, config);
+  const spec = buildInvocation(provider, {
+    resolved, config, prompt, workspace, artifactDir, resumeSessionId: safeResume,
+    model: plan.modelForCli, effort: plan.effortForCli,
+  });
   const started = Date.now();
   const proc = await runProcess({
     ...commandFor(resolved, spec.args),
@@ -161,9 +513,14 @@ export async function runAgentProvider({ provider, prompt, workspace, artifactDi
     error.stderr = cleanedStderr;
     throw error;
   }
+  // A model actually reported by the CLI overrides whatever was requested.
+  // Without a report we only claim the requested model when it was truly
+  // passed on the command line; otherwise we report the provider default.
+  const reportedModel = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+  const appliedModel = reportedModel || plan.modelForCli || plan.defaultAppliedModel;
   return {
     provider,
-    model: provider === 'dsh' ? (parsed.model || 'profile-default') : (config.model || parsed.model || 'provider-default'),
+    model: appliedModel,
     exitCode: proc.code ?? 0,
     text: parsed.text,
     stderr: cleanedStderr,
@@ -172,6 +529,9 @@ export async function runAgentProvider({ provider, prompt, workspace, artifactDi
     sessionId: parsed.sessionId ?? safeResume ?? null,
     resumed: Boolean(safeResume),
     durationMs,
+    requested: plan.requested,
+    applied: { provider, model: appliedModel, effort: plan.appliedEffort },
+    degradation: plan.degradation,
   };
 }
 
@@ -269,16 +629,18 @@ function native(file, baseArgs, source, envPatch = {}) {
   return { file, baseArgs, envPatch, wrapper: false, source, displayPath: file };
 }
 
-function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir, resumeSessionId }) {
+export function buildInvocation(id, { resolved, config, prompt, workspace, artifactDir, resumeSessionId, model: modelOverride, effort }) {
   const permission = PROVIDER_PERMISSION_OPTIONS[id]?.includes(config.permission)
     ? config.permission
     : PROVIDER_PERMISSION_OPTIONS[id]?.[0];
-  const model = typeof config.model === 'string' ? config.model.trim() : '';
+  const model = normalizeRequestedText(modelOverride) || normalizeRequestedText(config.model);
   let args = [];
   let stdinText;
   if (id === 'claude-code') {
     args = ['-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--permission-mode', permission];
     if (model) args.push('--model', model);
+    // Confirmed against `claude --help`: --effort <low|medium|high|xhigh|max>.
+    if (normalizeRequestedText(effort)) args.push('--effort', normalizeRequestedText(effort));
     if (resumeSessionId) args.push('--resume', resumeSessionId);
     // Contract artifacts live outside the project workspace; grant only that
     // per-attempt directory without changing the configured permission mode.
