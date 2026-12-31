@@ -411,8 +411,11 @@ npm run market:index                     # 代码提交后刷新索引（见 PUB
 98.6 s）；`npm run check` 全绿。代码提交 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后，
 `npm run market:index` 已生成 `index.json`（version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、
 engines `^0.3.0-rc.5 || ^0.4.0-rc.2`），`market-publish` 3/3；`npm pack --dry-run` 成功
-（`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked / 47 files）。收尾时 `index.json` 已生成但
-尚未提交，tag/push/GitHub Release 尚未执行，`npm publish` 未执行（`npm whoami` 为 `ENEEDAUTH`）。
+（`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked / 47 files）。索引与发布验收记录随后提交为
+`f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3` 并已推送至 `origin/main`（`5a2bd46..f7cd9d1`）；annotated tag
+`v0.4.0` 指向该提交并已推送；[GitHub Release v0.4.0](https://github.com/namejlt/loopautogo/releases/tag/v0.4.0)
+已创建（id `505586113`，中英文混合摘要，写明 188/188、真实 DSH 0.4 mock 验收与未做真实模型/GitHub 写入/npm
+发布的边界）。`npm publish` 仍未执行（`npm whoami` 为 `ENEEDAUTH`）。
 真实 DSH 0.4.0-rc.2 验收仅 mock；详见 [VALIDATION.md](docs/VALIDATION.md)、
 0.3.1 的 [PRODUCTION_AUDIT.md](docs/PRODUCTION_AUDIT.md) 与 [DESIGN.md](docs/DESIGN.md)。
 发布规则见 [PUBLISHING.md](docs/PUBLISHING.md)，变更见 [CHANGELOG.md](CHANGELOG.md)，

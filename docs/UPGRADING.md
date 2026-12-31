@@ -28,10 +28,13 @@
    插件重测，见兼容矩阵）；Node.js ≥ 22；`engines.dsh` 为 `^0.3.0-rc.5 || ^0.4.0-rc.2`。
 5. **确认安装目标**：优先在 DSH 中按 0.4.0 `index.json` 安装
    `git+https://github.com/namejlt/loopautogo.git#af6433a596d3dfd43fa72b9f1fc258a861442b7a`；本地开发/验收
-   可用 linked plugin 指向版本 `0.4.0` 的目录。本轮收尾时 `index.json` 已由 `npm run market:index` 生成
-   （version `0.4.0`、精确 commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
-   `^0.3.0-rc.5 || ^0.4.0-rc.2`），但**尚未提交/推送**，tag、push 与 GitHub Release 也尚未执行；在索引
-   推送到远端默认分支前，Discover 可能仍读到旧的 0.3.1 索引，不要假设市场安装目标已自动变成 0.4.0。
+   可用 linked plugin 指向版本 `0.4.0` 的目录。`index.json` 已由 `npm run market:index` 生成（version
+   `0.4.0`、精确 commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines `^0.3.0-rc.5 || ^0.4.0-rc.2`），
+   并随第二笔提交 `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3` 推送至 `origin/main`（`5a2bd46..f7cd9d1`）；
+   annotated tag `v0.4.0` 指向 `f7cd9d1` 并已推送，GitHub Release 已创建（id `505586113`，
+   <https://github.com/namejlt/loopautogo/releases/tag/v0.4.0>）。索引的 `source.commit` 是代码提交
+   `af6433a`，tag 指向包含索引与发布验收文档的发布提交 `f7cd9d1`；`npm publish` 仍未执行（`npm whoami`
+   为 `ENEEDAUTH`），不能用 npm 渠道安装 0.4.0。
 6. **先备份、后升级**：保留 0.3.x 的插件 commit/tag 与数据备份，直到 0.4.0 在隔离 profile 验收完成。
 
 ## 2. 升级步骤（隔离 profile 建议先做）

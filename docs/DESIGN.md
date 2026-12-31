@@ -150,15 +150,18 @@ Page state 轮询、创建弹窗、SettingsPanel、TemplateManager（version/par
 **188 pass / 0 fail / 0 skip**（约 98.6 s），`npm run check` 全绿；代码提交
 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后 `npm run market:index` 生成 `index.json`（version `0.4.0`、
 commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines `^0.3.0-rc.5 || ^0.4.0-rc.2`），
-`market-publish` 3/3。收尾时 `index.json` 尚未提交，tag/push/GitHub Release 未执行，`npm publish` 未执行
-（`npm whoami` 为 `ENEEDAUTH`）；`npm pack --dry-run` 成功（`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed /
-1.0 MB unpacked / 47 files）。命令、分文件覆盖与索引状态见 [VALIDATION.md](VALIDATION.md) §1–2。历史 0.3.1
+`market-publish` 3/3。`npm pack --dry-run` 成功（`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked /
+47 files）。索引与发布验收记录作为第二笔提交 `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3` 已推送至
+`origin/main`（`5a2bd46..f7cd9d1`），annotated tag `v0.4.0` 指向该提交并已推送；GitHub Release 已创建
+（id `505586113`，<https://github.com/namejlt/loopautogo/releases/tag/v0.4.0>）；`npm publish` 仍未执行
+（`npm whoami` 为 `ENEEDAUTH`）。命令、分文件覆盖与索引状态见 [VALIDATION.md](VALIDATION.md) §1–2。历史 0.3.1
 的 118 项全绿及 `test/v04-hardening.test.js` 26 个顶层加固用例见 VALIDATION 的历史记录。显式按需的
 `node scripts/real-codex-acceptance.mjs` 不属于自动测试，其关口审批由脚本自动调用 `approveGate`，不是真人
 参与证据；0.4.0 的真实 DSH 0.4.0-rc.2 验收仅用 mock 执行器，真实模型/GitHub/gh 写操作未验证。证据与限制见
 [VALIDATION.md](VALIDATION.md) 与 [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md)。`market-publish.test.js` 在
-`index.json` 生成前旧版本会失败；本轮代码提交后已运行 `npm run market:index` 并复测 3/3，`index.json` 的
-提交/push 与 tag/Release 仍待发布维护者完成（两步流程见 [PUBLISHING.md](PUBLISHING.md)）。
+`index.json` 生成前旧版本会失败；本轮代码提交后已运行 `npm run market:index` 并复测 3/3，`index.json` 已随
+第二笔提交 `f7cd9d1` 推送，tag/Release 已完成；本次 release closure 文档修订随后提交，不改 tag 指向，
+`npm` 发布仍为外部阻塞（两步流程与 npm 复现步骤见 [PUBLISHING.md](PUBLISHING.md)）。
 
 ## 11. 0.4.0 架构增量
 

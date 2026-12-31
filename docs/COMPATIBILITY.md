@@ -45,8 +45,11 @@ DSH 版本加载 0.4.0 并执行 mock smoke（创建、启动、审批、查看�
   `v04-hardening` 26/26 通过。代码提交 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后，`npm run market:index`
   生成 `index.json`（version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
   `^0.3.0-rc.5 || ^0.4.0-rc.2`），`market-publish` 3/3；`npm pack --dry-run` 成功
-  （`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked / 47 files）。收尾时 `index.json` 尚未提交，
-  tag/push/GitHub Release 未执行，`npm publish` 未执行（`npm whoami` 为 `ENEEDAUTH`）。
+  （`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked / 47 files）。索引与发布验收记录作为第二笔
+  提交 `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3` 已推送至 `origin/main`（`5a2bd46..f7cd9d1`）；annotated
+  tag `v0.4.0` 指向该提交并已推送；[GitHub Release v0.4.0](https://github.com/namejlt/loopautogo/releases/tag/v0.4.0)
+  已创建（id `505586113`），其 release notes 写明 188/188、真实 DSH 0.4 mock 验收与未做真实模型/GitHub
+  写入/npm 发布的边界。`npm publish` 仍未执行（`npm whoami` 为 `ENEEDAUTH`）。
 - DSH `0.4.0-rc.2` 隔离 profile：加载与面板、创建 mock 6 节点计划（模型 `mock-ui-model`、Effort `high`）、
   执行冻结、6/6 成功、`FINAL_REPORT.md`、11 active 产物、收件箱、预设仅草稿、节点重跑预览；重启 host 后
   `runs=1/plans=2/preset=1` 且 run `succeeded` 持久化，真实 UI“加载节点日志”显示 architect 940 字节脱敏
@@ -71,9 +74,11 @@ DSH 版本加载 0.4.0 并执行 mock smoke（创建、启动、审批、查看�
 
 1. 记录当前 DSH 版本、插件版本/tag 或 `index.json` 的 `source.commit`，并备份 `$DSH_HOME/loopautogo`。
 2. 确认目标宿主在 `engines.dsh` 内（0.4.0-rc.2 已验证；0.3.x 仅声明/历史基线）且 Node.js ≥ 22。
-3. 从 0.4.0 索引安装精确 commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`。截至本轮收尾，`index.json`
-   已生成但尚未提交/推送，tag/Release 也未创建；在索引推送到远端默认分支前，Discover 可能仍读到旧的
-   0.3.1 索引，不要假设市场安装目标已自动变成 0.4.0。
+3. 从 0.4.0 索引安装精确 commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`。`index.json` 已随第二笔提交
+   `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3` 推送至 `origin/main`，annotated tag `v0.4.0`
+   指向该提交并已推送，GitHub Release 已创建（id `505586113`）。`source.commit` 仍是代码提交 `af6433a`，
+   `f7cd9d1` 是索引与发布验收文档提交；本地后续源码改动不会自动进入已发布版本。若 Discover 缓存尚未刷新，
+   以远端默认分支索引与 `v0.4.0` tag 为准，不要把未发布改动当作已发布。
 4. 首启检查 `version=0.4.0`、状态/设置保留、providers 列出 capabilities；先用 mock 跑通再启用真实 provider。
 5. 不期望自动迁移或自动清理；新增默认关闭项（交付 `local`、通知关闭、清理不自动、Issue 不自动）需显式
    启用并确认边界。回滚方案见 [UPGRADING.md](UPGRADING.md)。

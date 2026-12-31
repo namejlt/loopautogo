@@ -29,9 +29,12 @@ node --test test/preflight.test.js test/audit.test.js test/extensions.test.js te
   GitHub 或真实 `gh` 写操作。文档更新阶段（docs-writer）没有重新跑全量长测，上述最终数字来自 lead 实跑。
 - 索引闭环：代码提交 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后，`npm run market:index` 已生成
   `index.json`（version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
-  `^0.3.0-rc.5 || ^0.4.0-rc.2`），`market-publish` 3/3；`index.json` 截至收尾已生成但**尚未提交**，
-  待按 [PUBLISHING.md](PUBLISHING.md) 提交、推送并打 tag；`npm publish` 未执行（`npm whoami` 为
-  `ENEEDAUTH`）。
+  `^0.3.0-rc.5 || ^0.4.0-rc.2`），`market-publish` 3/3；`index.json` 与发布验收记录作为第二笔提交
+  `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3` 已推送至 `origin/main`（`5a2bd46..f7cd9d1`）。annotated tag
+  `v0.4.0` 指向该提交并已推送；[GitHub Release v0.4.0](https://github.com/namejlt/loopautogo/releases/tag/v0.4.0)
+  已创建（id `505586113`），其 release notes 为中英文混合摘要，写明 188/188、真实 DSH 0.4 mock 验收与未做
+  真实模型/GitHub 写入/npm 发布的边界。`npm publish` 仍未执行（`npm whoami` 为 `ENEEDAUTH`）。本机 `gh`
+  CLI 未安装，Release 由维护者通过可用渠道创建，不是通过本机 `gh release create` 执行。
 
 ## 2. 发布验收记录（lead 实跑，最终闭环）
 
@@ -41,8 +44,11 @@ node --test test/preflight.test.js test/audit.test.js test/extensions.test.js te
 - 发布闭环：代码提交为 `af6433a596d3dfd43fa72b9f1fc258a861442b7a`；`npm run market:index` 生成的
   `index.json` 为 version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
   `^0.3.0-rc.5 || ^0.4.0-rc.2`。`npm pack --dry-run` 成功：`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed /
-  1.0 MB unpacked / 47 files。收尾时 `index.json` 已生成但尚未提交，tag、push、GitHub Release 尚未执行；
-  `npm whoami` 为 `ENEEDAUTH`，`npm publish` 未执行。
+  1.0 MB unpacked / 47 files。第二笔提交 `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3`（索引与发布验收文档
+  刷新）已 push 到 `origin/main`（`5a2bd46..f7cd9d1`）；annotated tag `v0.4.0` 已创建并 push，tag commit 为
+  `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3`；GitHub Release 已创建（id `505586113`，
+  <https://github.com/namejlt/loopautogo/releases/tag/v0.4.0>）。Release notes 写明 188/188、真实 DSH 0.4
+  mock 验收及未做真实模型/GitHub 写入/npm 发布的边界。`npm whoami` 仍为 `ENEEDAUTH`，`npm publish` 未执行。
 - 新模块与旧回归定向结果见第 3 节：`backend-integration` 7/7、`delivery` 33/33（fake runner）、
   `v04-hardening` 26/26，其余新模块测试与旧测试文件均按文件通过。
 - 真实 DSH 追加证据：重启隔离 host 后 `state` 仍为 `runs=1`、`plans=2`、`preset=1`，且 run 为 `succeeded`，
@@ -109,9 +115,11 @@ profile，以 linked plugin 方式安装 `dsh-loopautogo 0.4.0`；`gh` 本机未
 98.6 s）；`market-publish` 3/3；`npm run market:index` 生成 version 0.4.0、固定代码提交
 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 的 `index.json`；`npm pack --dry-run` 成功（47 files）；以及
 上述模块级/集成级自动化、真实 DSH 0.4.0-rc.2 隔离 profile 中 mock 页面流程、重启持久化与节点日志显示的
-成功。不能声明：真实模型验证、真实 GitHub 写验收、浏览器通知授权/离页送达、0.3.1 宿主上的 0.4.0 回归、
-`index.json` 已提交/推送、tag/GitHub Release 已创建、npm 已发布（`npm whoami` 为 `ENEEDAUTH`，`npm publish`
-未执行）；这些需由发布维护者按 PUBLISHING 完成后再确认。
+成功。发布闭环也已确认：第二笔提交 `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3` 已 push 到 `origin/main`，
+annotated tag `v0.4.0` 指向该提交并已 push，GitHub Release 已创建（id `505586113`，
+<https://github.com/namejlt/loopautogo/releases/tag/v0.4.0>）。不能声明：真实模型验证、真实 GitHub 写验收、
+浏览器通知授权/离页送达、0.3.1 宿主上的 0.4.0 回归、npm 已发布（`npm whoami` 为 `ENEEDAUTH`，`npm publish`
+未执行）；Release 与 tag 只证明发布产物已创建，不替代真实模型/GitHub 写入验收，npm 发布仍需认证后另行完成。
 
 ## 6. 历史：0.3.1 自动化测试（2026-12-27，宿主 DSH 0.3.0-rc.5）
 

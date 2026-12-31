@@ -1,5 +1,10 @@
 # LoopAutoGo 0.4.0 实施计划
 
+> 状态（2027-01-01）：本文件保留的是实施阶段的原始计划清单，复选框记录当时的计划口径；实际结果以
+> [README](../../../README.md)、[CHANGELOG](../../../CHANGELOG.md)、[VALIDATION](../../VALIDATION.md) 与
+> [PUBLISHING](../../PUBLISHING.md) 为准。0.4.0 已随提交 `f7cd9d11013cb8c8493b4d54ecb6bd0afa9833e3` 推送，
+> tag `v0.4.0` 与 GitHub Release（id `505586113`）已创建；仅 `npm publish` 因 `ENEEDAUTH` 未执行。
+
 依据 `docs/superpowers/specs/2026-12-31-implementation-design.md`。每个阶段先写失败测试，再实现，跑新增测试与原有 118 项回归。
 
 - [ ] 阶段 A（基础设施与兼容）
