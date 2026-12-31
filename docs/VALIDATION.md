@@ -19,34 +19,35 @@ node --test test/preflight.test.js test/audit.test.js test/extensions.test.js te
 ```
 
 - `npm run check` 语法检查全绿，包含 `client.js`。
-- lead 最终实跑 `npm test`（package script 已设 `--test-concurrency=2`，`reporter=spec`）：总 **188**，
-  **187 pass / 1 fail**。唯一失败是
-  `published repository index pins an exact Git commit for current version`，原因是 `index.json` 仍为 0.3.1；
-  需先提交 0.4.0 代码，再执行 `npm run market:index` 重建索引后重跑该测试。该失败是待发布索引项，不是代码
-  逻辑失败；在重建完成前不写“188/188 全绿”。代码冻结前的 185 项通过（dot、concurrency=2，仅索引版本项待
-  重建）是同一期间的早期记录；之后 lead 补充了 RPC model/effort/能力投影与 `getNodeLog` 测试，最终即为
-  188 项。
+- lead 最终实跑 `npm test`（package script 已设 `--test-concurrency=2`，`reporter=spec`）：总 **188**、
+  **188 pass / 0 fail / 0 skip**（约 98.6 s）。代码冻结前的 185 项通过（dot、concurrency=2，仅索引版本项待
+  重建）是同一期间的早期记录；之后 lead 补充了 RPC model/effort/能力投影与 `getNodeLog` 的测试/实现，
+  代码提交为 `af6433a596d3dfd43fa72b9f1fc258a861442b7a`，再执行 `npm run market:index` 生成索引并复测，
+  最终为 188 项全部通过。
 - 旧回归按文件通过（包括 `test/v04-hardening.test.js` 26/26）；`test/delivery.test.js` 为 33/33，
   `test/backend-integration.test.js` 为 7/7。交付测试全部用 fake runner/假 git/假 gh 输出，不代表真实
-  GitHub 或真实 `gh` 写操作。文档更新阶段（docs-writer）没有重新跑全量长测，上述数字来自 lead 的冻结前
-  运行与定向记录。
-- 索引发布：`index.json` 当前仍为 0.3.1 的旧 commit，须按 [PUBLISHING.md](PUBLISHING.md) 先提交 0.4.0
-  代码，再 `npm run market:index` 生成精确 commit 的新索引并提交；`market-publish.test.js` 的当前版本项
-  只有在该重建后才对齐。
+  GitHub 或真实 `gh` 写操作。文档更新阶段（docs-writer）没有重新跑全量长测，上述最终数字来自 lead 实跑。
+- 索引闭环：代码提交 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后，`npm run market:index` 已生成
+  `index.json`（version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
+  `^0.3.0-rc.5 || ^0.4.0-rc.2`），`market-publish` 3/3；`index.json` 截至收尾已生成但**尚未提交**，
+  待按 [PUBLISHING.md](PUBLISHING.md) 提交、推送并打 tag；`npm publish` 未执行（`npm whoami` 为
+  `ENEEDAUTH`）。
 
-## 2. 发布验收记录（lead 实跑，索引重建后由 lead 再确认）
+## 2. 发布验收记录（lead 实跑，最终闭环）
 
-- 自动化：`npm run check` 全绿（含 `client.js`）；`npm test`（spec、`--test-concurrency=2`）实跑总 **188**，
-  **187 pass / 1 fail**，唯一失败为
-  `published repository index pins an exact Git commit for current version`——`index.json` 仍固定 0.3.1，
-  待提交 0.4.0 代码后运行 `npm run market:index` 生成精确 commit 的新索引并提交，再重跑该测试。重建后最终
-  索引状态由 lead 再确认；确认前不得把这一个失败说成已解决，也不得把 188 写成全绿。
+- 自动化最终结果：`npm run check` 全绿（含 `client.js`）；`npm test`（spec、`--test-concurrency=2`）总
+  **188**、**188 pass / 0 fail / 0 skip**（约 98.6 s）。代码提交后 `npm run market:index` 生成索引，
+  `test/market-publish.test.js` 3/3 通过。
+- 发布闭环：代码提交为 `af6433a596d3dfd43fa72b9f1fc258a861442b7a`；`npm run market:index` 生成的
+  `index.json` 为 version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
+  `^0.3.0-rc.5 || ^0.4.0-rc.2`。`npm pack --dry-run` 成功：`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed /
+  1.0 MB unpacked / 47 files。收尾时 `index.json` 已生成但尚未提交，tag、push、GitHub Release 尚未执行；
+  `npm whoami` 为 `ENEEDAUTH`，`npm publish` 未执行。
 - 新模块与旧回归定向结果见第 3 节：`backend-integration` 7/7、`delivery` 33/33（fake runner）、
   `v04-hardening` 26/26，其余新模块测试与旧测试文件均按文件通过。
 - 真实 DSH 追加证据：重启隔离 host 后 `state` 仍为 `runs=1`、`plans=2`、`preset=1`，且 run 为 `succeeded`，
   说明状态跨重启持久化；在真实 UI 点击“加载节点日志”显示 `architect` 的 **940 字节**脱敏输出（新增
   bridge/engine `getNodeLog`，由 `backend-integration` 7/7 覆盖；见第 4 节第 6 步）。
-- 索引重建是发布动作，不是文档可替代的验证；其完成与最终复跑结果以 lead 后续确认为准。
 
 ## 3. 分层覆盖（新增模块 + 旧回归）
 
@@ -104,11 +105,13 @@ profile，以 linked plugin 方式安装 `dsh-loopautogo 0.4.0`；`gh` 本机未
 
 ## 5. 结论口径
 
-0.4.0 可声明的证据是：`npm run check` 全绿；`npm test` 188 项中 187 通过、唯一失败为待重建的
-`index.json` 当前版本校验；上述模块级/集成级自动化；以及在真实 DSH 0.4.0-rc.2 隔离 profile 中 mock 页面
-流程、重启持久化与节点日志显示的成功。不能声明：188/188 全绿、真实模型验证、真实 GitHub 写验收、浏览器
-离页通知、0.3.1 宿主上的 0.4.0 回归、或索引已重建为 0.4.0；这些需 lead 完成 `npm run market:index` 重建与
-复跑后再确认。
+0.4.0 可声明的证据是：`npm run check` 全绿；`npm test` 188 项全部通过（188 pass / 0 fail / 0 skip，约
+98.6 s）；`market-publish` 3/3；`npm run market:index` 生成 version 0.4.0、固定代码提交
+`af6433a596d3dfd43fa72b9f1fc258a861442b7a` 的 `index.json`；`npm pack --dry-run` 成功（47 files）；以及
+上述模块级/集成级自动化、真实 DSH 0.4.0-rc.2 隔离 profile 中 mock 页面流程、重启持久化与节点日志显示的
+成功。不能声明：真实模型验证、真实 GitHub 写验收、浏览器通知授权/离页送达、0.3.1 宿主上的 0.4.0 回归、
+`index.json` 已提交/推送、tag/GitHub Release 已创建、npm 已发布（`npm whoami` 为 `ENEEDAUTH`，`npm publish`
+未执行）；这些需由发布维护者按 PUBLISHING 完成后再确认。
 
 ## 6. 历史：0.3.1 自动化测试（2026-12-27，宿主 DSH 0.3.0-rc.5）
 

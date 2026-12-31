@@ -63,12 +63,20 @@ DSH 的 `plugin-market` 行配置位于当前 profile 的 `cordis.patch.yml`，�
 `https://github.com/namejlt/loopautogo.git`（用 `git remote -v` 复核）。以下步骤由有发布权限的维护者执行；
 文档作者不改 git 历史、不提交、不推送。
 
+> **0.4.0 收尾状态（2027-01-01）**：代码已在本地提交为
+> `af6433a596d3dfd43fa72b9f1fc258a861442b7a`；`npm run market:index` 已生成 `index.json`（version `0.4.0`、
+> commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines `^0.3.0-rc.5 || ^0.4.0-rc.2`），
+> `market-publish` 3/3；`npm test` 总 188、188 pass / 0 fail / 0 skip（约 98.6 s），`npm run check` 全绿。
+> **待办：提交 `index.json`（连同本轮 docs-writer 的文档修订一并复核）→ 打 tag `v0.4.0` → push → GitHub
+> Release**；代码提交也尚未 push。`npm pack --dry-run` 成功（`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed /
+> 1.0 MB unpacked / 47 files），但 `npm publish` 未执行（`npm whoami` 为 `ENEEDAUTH`）。
+
 ### 1. 发布前检查（只读）
 
 ```powershell
-git status --short
+git status --short                 # 复核本轮未提交的 index.json 与文档修订
 git remote -v                                   # 期望 origin 指向 namejlt/loopautogo
-git log -1 --oneline
+git log -1 --oneline                            # 0.4.0 代码提交 af6433a
 node -p "require('./package.json').version"     # 期望 0.4.0
 node -p "require('./package.json').engines.dsh" # ^0.3.0-rc.5 || ^0.4.0-rc.2
 npm run check
@@ -76,11 +84,14 @@ node --test --test-reporter=dot --test-concurrency=2 test/*.test.js
 git tag --list "v0.4.0"                         # 期望为空；tag 不存在才继续
 ```
 
-确认测试/验收记录见 [VALIDATION.md](VALIDATION.md)（最终计数由 lead 定稿），`package.json` 版本 0.4.0 与
-`package-lock.json`（如有）一致，`index.json` 仍是旧 0.3.1 commit 属预期，待第 3 步刷新。`CHANGELOG.md`
-已记录 0.4.0 — 2027-01-01 与已验证/未验证边界。发布前不要假报未执行的 npm 发布或真实 GitHub 验收。
+确认测试/验收记录见 [VALIDATION.md](VALIDATION.md)（最终 `npm test` 188 / 188 pass / 0 fail / 0 skip，约
+98.6 s；`npm run check` 全绿），`package.json` 版本 0.4.0 与 `package-lock.json`（如有）一致。本轮收尾时
+`index.json` 已由第 3 步生成为 0.4.0 并固定 `af6433a596d3dfd43fa72b9f1fc258a861442b7a`，工作树中它尚未提交；
+docs-writer 在代码提交后对本轮发布收尾证据的文档修订也尚未提交（docs-writer 未暂存或提交任何文件），两者
+均由发布维护者复核后按第 4 步继续；`CHANGELOG.md` 已记录 0.4.0 — 2027-01-01 与已验证/未验证边界。发布前
+不要假报未执行的 npm 发布、tag/push/GitHub Release 或真实 GitHub 验收。
 
-### 2. 先提交代码（索引之外的全部变更）
+### 2. 先提交代码（0.4.0 已完成：`af6433a596d3dfd43fa72b9f1fc258a861442b7a`）
 
    ```powershell
    git add -A
@@ -89,10 +100,13 @@ git tag --list "v0.4.0"                         # 期望为空；tag 不存在�
    git rev-parse HEAD                 # 记下这个 40 位 commit，它将成为索引的 source.commit
    ```
 
+> 0.4.0 的代码提交已完成（本地，尚未 push），commit 为
+> `af6433a596d3dfd43fa72b9f1fc258a861442b7a`；以上为可复用的完整步骤。
+
 **注意**：此时尚未推送、尚未打 tag。`git add -A` 前确认没有 `.tmp/`、`DSH_HOME` 隔离 profile、日志或
 密钥进入提交（这些应被忽略或排除）。
 
-### 3. 生成并检查索引（固定精确 commit）
+### 3. 生成并检查索引（0.4.0 已生成：version `0.4.0`，待提交）
 
    ```powershell
    npm run market:index
@@ -107,7 +121,15 @@ git tag --list "v0.4.0"                         # 期望为空；tag 不存在�
 图标为 data URL。它不修改版本号、不提交。**若 `index.json` 仍显示 0.3.1 或旧 commit，说明脚本未在代码提交
 后运行或 HEAD 不对，必须修正后重跑，不能继续打 tag。**
 
-### 4. 单独提交索引、合并到默认分支并推送
+> 0.4.0 已执行本步骤：当前 `index.json` 为 version `0.4.0`、commit
+> `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines `^0.3.0-rc.5 || ^0.4.0-rc.2`，`market-publish`
+> 3/3；该文件在工作树中尚未提交。
+
+### 4. 单独提交索引、合并到默认分支并推送（0.4.0 待执行）
+
+> 0.4.0 尚未执行本节：`index.json` 已生成但未提交，也尚未 push 到 `origin/main`。下面为待办命令。
+> 提交前先看 `git status --short`：本轮还有 docs-writer 的文档修订未提交；如尚未单独提交，应一并复核加入
+> 提交（或先单独提交文档），不要遗漏，也不要用未经检查的 `git add -A` 带入 `.tmp/` 或隔离 profile。
 
    ```powershell
    git add index.json
@@ -120,7 +142,9 @@ git tag --list "v0.4.0"                         # 期望为空；tag 不存在�
 新索引固定的是代码提交（不是索引提交本身）；该 commit 已包含同一版本的完整运行文件。之后的源码改动
 不会悄悄改变已固定版本，必须重新发布索引才会让 Discover 看到新版本安装目标。
 
-### 5. 打 tag、推送 tag、创建 GitHub Release
+### 5. 打 tag、推送 tag、创建 GitHub Release（0.4.0 待执行）
+
+> 0.4.0 尚未创建或推送 `v0.4.0` tag，也尚未创建 GitHub Release；下面为待办命令。
 
 ```powershell
 git tag -a v0.4.0 -m "loopautogo 0.4.0"
@@ -136,7 +160,9 @@ gh release create v0.4.0 --title "loopautogo 0.4.0" --notes "DSH 0.4.0-rc.2 兼�
 
 ### 6. npm 发布：当前为外部阻塞，不得假报
 
-本项目通过 Git 索引/包名 `dsh-loopautogo` 被发现；npm 发布不是 Git 索引安装的前置条件。本轮在本机实测：
+本项目通过 Git 索引/包名 `dsh-loopautogo` 被发现；npm 发布不是 Git 索引安装的前置条件。0.4.0 已通过
+`npm pack --dry-run`（`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked / 47 files）。本轮在本机
+实测：
 
 ```text
 npm whoami

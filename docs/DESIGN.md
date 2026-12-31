@@ -147,15 +147,18 @@ Page state 轮询、创建弹窗、SettingsPanel、TemplateManager（version/par
 
 `npm run check` 做语法检查（含 `client.js`）；测试用
 `node --test --test-reporter=dot --test-concurrency=2 test/*.test.js`。0.4.0 最终实跑 `npm test` 总 **188**、
-**187 pass / 1 fail**，唯一失败为 `index.json` 仍固定 0.3.1 的当前版本索引校验，待提交代码后
-`npm run market:index` 重建再复测；代码冻结前为 185 项通过，此后 lead 又补充了 RPC model/effort/能力投影与
-`getNodeLog` 测试。命令、分文件覆盖与索引状态见 [VALIDATION.md](VALIDATION.md) §1–2。历史 0.3.1
+**188 pass / 0 fail / 0 skip**（约 98.6 s），`npm run check` 全绿；代码提交
+`af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后 `npm run market:index` 生成 `index.json`（version `0.4.0`、
+commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines `^0.3.0-rc.5 || ^0.4.0-rc.2`），
+`market-publish` 3/3。收尾时 `index.json` 尚未提交，tag/push/GitHub Release 未执行，`npm publish` 未执行
+（`npm whoami` 为 `ENEEDAUTH`）；`npm pack --dry-run` 成功（`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed /
+1.0 MB unpacked / 47 files）。命令、分文件覆盖与索引状态见 [VALIDATION.md](VALIDATION.md) §1–2。历史 0.3.1
 的 118 项全绿及 `test/v04-hardening.test.js` 26 个顶层加固用例见 VALIDATION 的历史记录。显式按需的
 `node scripts/real-codex-acceptance.mjs` 不属于自动测试，其关口审批由脚本自动调用 `approveGate`，不是真人
 参与证据；0.4.0 的真实 DSH 0.4.0-rc.2 验收仅用 mock 执行器，真实模型/GitHub/gh 写操作未验证。证据与限制见
-[VALIDATION.md](VALIDATION.md) 与 [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md)。`market-publish.test.js`
-在发布索引刷新前旧版本会失败，提交代码后 `npm run market:index` 再提交 `index.json` 才对齐（两步流程见
-[PUBLISHING.md](PUBLISHING.md)）。
+[VALIDATION.md](VALIDATION.md) 与 [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md)。`market-publish.test.js` 在
+`index.json` 生成前旧版本会失败；本轮代码提交后已运行 `npm run market:index` 并复测 3/3，`index.json` 的
+提交/push 与 tag/Release 仍待发布维护者完成（两步流程见 [PUBLISHING.md](PUBLISHING.md)）。
 
 ## 11. 0.4.0 架构增量
 

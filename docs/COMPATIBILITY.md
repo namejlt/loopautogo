@@ -40,10 +40,13 @@ DSH 版本加载 0.4.0 并执行 mock smoke（创建、启动、审批、查看�
 
 **已验证（0.4.0）**
 
-- `npm run check` 语法全绿（含 `client.js`）；`npm test` 最终实跑总 **188**、**187 pass / 1 fail**，
-  唯一失败是 `index.json` 仍固定 0.3.1 的当前版本索引校验（待提交代码后 `npm run market:index` 重建并
-  复测）；0.4 新模块定向测试与 `backend-integration` 7/7、`delivery` 33/33（fake runner）、
-  `v04-hardening` 26/26 通过。
+- `npm run check` 语法全绿（含 `client.js`）；`npm test` 最终实跑总 **188**、**188 pass / 0 fail / 0 skip**
+  （约 98.6 s）；0.4 新模块定向测试与 `backend-integration` 7/7、`delivery` 33/33（fake runner）、
+  `v04-hardening` 26/26 通过。代码提交 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后，`npm run market:index`
+  生成 `index.json`（version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
+  `^0.3.0-rc.5 || ^0.4.0-rc.2`），`market-publish` 3/3；`npm pack --dry-run` 成功
+  （`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked / 47 files）。收尾时 `index.json` 尚未提交，
+  tag/push/GitHub Release 未执行，`npm publish` 未执行（`npm whoami` 为 `ENEEDAUTH`）。
 - DSH `0.4.0-rc.2` 隔离 profile：加载与面板、创建 mock 6 节点计划（模型 `mock-ui-model`、Effort `high`）、
   执行冻结、6/6 成功、`FINAL_REPORT.md`、11 active 产物、收件箱、预设仅草稿、节点重跑预览；重启 host 后
   `runs=1/plans=2/preset=1` 且 run `succeeded` 持久化，真实 UI“加载节点日志”显示 architect 940 字节脱敏
@@ -68,7 +71,9 @@ DSH 版本加载 0.4.0 并执行 mock smoke（创建、启动、审批、查看�
 
 1. 记录当前 DSH 版本、插件版本/tag 或 `index.json` 的 `source.commit`，并备份 `$DSH_HOME/loopautogo`。
 2. 确认目标宿主在 `engines.dsh` 内（0.4.0-rc.2 已验证；0.3.x 仅声明/历史基线）且 Node.js ≥ 22。
-3. 从重建后的 0.4.0 索引安装精确 commit（索引未重建时不要假设市场目标已是 0.4.0）。
+3. 从 0.4.0 索引安装精确 commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`。截至本轮收尾，`index.json`
+   已生成但尚未提交/推送，tag/Release 也未创建；在索引推送到远端默认分支前，Discover 可能仍读到旧的
+   0.3.1 索引，不要假设市场安装目标已自动变成 0.4.0。
 4. 首启检查 `version=0.4.0`、状态/设置保留、providers 列出 capabilities；先用 mock 跑通再启用真实 provider。
 5. 不期望自动迁移或自动清理；新增默认关闭项（交付 `local`、通知关闭、清理不自动、Issue 不自动）需显式
    启用并确认边界。回滚方案见 [UPGRADING.md](UPGRADING.md)。

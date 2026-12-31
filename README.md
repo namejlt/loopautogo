@@ -407,9 +407,13 @@ node --test --test-reporter=dot --test-concurrency=2 test/*.test.js
 npm run market:index                     # 代码提交后刷新索引（见 PUBLISHING.md）
 ```
 
-0.4.0 最终实跑 `npm test` 总 **188**、**187 pass / 1 fail**；唯一失败是 `index.json` 仍固定 0.3.1 的
-“当前版本索引”校验，须按 [PUBLISHING.md](docs/PUBLISHING.md) 先提交代码再 `npm run market:index` 重建并
-复测，重建前不宣称全绿。真实 DSH 0.4.0-rc.2 验收仅 mock；详见 [VALIDATION.md](docs/VALIDATION.md)、
+0.4.0 最终实跑 `npm test`（`--test-concurrency=2`，spec）总 **188**、**188 pass / 0 fail / 0 skip**（约
+98.6 s）；`npm run check` 全绿。代码提交 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后，
+`npm run market:index` 已生成 `index.json`（version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、
+engines `^0.3.0-rc.5 || ^0.4.0-rc.2`），`market-publish` 3/3；`npm pack --dry-run` 成功
+（`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked / 47 files）。收尾时 `index.json` 已生成但
+尚未提交，tag/push/GitHub Release 尚未执行，`npm publish` 未执行（`npm whoami` 为 `ENEEDAUTH`）。
+真实 DSH 0.4.0-rc.2 验收仅 mock；详见 [VALIDATION.md](docs/VALIDATION.md)、
 0.3.1 的 [PRODUCTION_AUDIT.md](docs/PRODUCTION_AUDIT.md) 与 [DESIGN.md](docs/DESIGN.md)。
 发布规则见 [PUBLISHING.md](docs/PUBLISHING.md)，变更见 [CHANGELOG.md](CHANGELOG.md)，
 升级/回滚见 [UPGRADING.md](docs/UPGRADING.md)。

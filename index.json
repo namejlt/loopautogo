@@ -65,7 +65,10 @@
           "ai-agents",
           "developer-tools",
           "cli-orchestrator",
-          "workflow-automation"
+          "workflow-automation",
+          "approval-inbox",
+          "presets",
+          "developer-experience"
         ],
         "labels": [
           "human-in-the-loop",
@@ -75,15 +78,15 @@
       },
       "versions": [
         {
-          "version": "0.3.1",
-          "publishTimestamp": 1798338750,
+          "version": "0.4.0",
+          "publishTimestamp": 1798734050,
           "source": {
             "type": "git",
             "url": "https://github.com/namejlt/loopautogo",
-            "commit": "5654b01870778638e7bc3e004fafe21cf26074ee"
+            "commit": "af6433a596d3dfd43fa72b9f1fc258a861442b7a"
           },
           "engines": {
-            "dsh": "^0.3.0-rc.5"
+            "dsh": "^0.3.0-rc.5 || ^0.4.0-rc.2"
           }
         }
       ]

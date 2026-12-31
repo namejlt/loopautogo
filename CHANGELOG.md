@@ -87,11 +87,15 @@
 - `npm run check` 语法检查全绿（含 `client.js`）；定向运行 `test/delivery.test.js` 33/33、
   `test/backend-integration.test.js` 7/7、`test/v04-hardening.test.js` 26/26（fake runner，不代表真实
   GitHub/gh 写操作）。
-- `npm test`（`--test-concurrency=2`，spec）最终实跑总 **188**、**187 pass / 1 fail**：唯一失败为
-  `published repository index pins an exact Git commit for current version`，原因是 `index.json` 仍为
-  0.3.1；须提交 0.4.0 代码后运行 `npm run market:index` 重建精确 commit 的索引再复测。代码冻结前为 185 项
-  通过，其后补充了 RPC model/effort 能力投影与 `getNodeLog` 的测试/实现；索引重建前不宣称 188/188 全绿
-  或索引已是 0.4.0（记录见 [docs/VALIDATION.md](docs/VALIDATION.md) §2，最终索引状态由 lead 再确认）。
+- `npm test`（`--test-concurrency=2`，spec）最终实跑总 **188**、**188 pass / 0 fail / 0 skip**（约 98.6 s）；
+  `npm run check` 全绿（含 `client.js`）。代码冻结前为 185 项通过，其后补充了 RPC model/effort 能力投影与
+  `getNodeLog` 的测试/实现，最终完成上述 188 项全通过（记录见 [docs/VALIDATION.md](docs/VALIDATION.md) §1–2）。
+- 发布闭环：代码提交 `af6433a596d3dfd43fa72b9f1fc258a861442b7a` 后，`npm run market:index` 生成
+  `index.json`（version `0.4.0`、commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
+  `^0.3.0-rc.5 || ^0.4.0-rc.2`），`market-publish` 3/3；`npm pack --dry-run` 成功
+  （`dsh-loopautogo-0.4.0.tgz`，292.8 kB packed / 1.0 MB unpacked / 47 files）。收尾时 `index.json` 已生成但
+  尚未提交，tag/push/GitHub Release 尚未执行；`npm publish` 未执行（`npm whoami` 为 `ENEEDAUTH`）。
+  未验证边界见 README 与 VALIDATION。
 - 真实 DSH `0.4.0-rc.2` 隔离 profile（`DSH_HOME` 位于 `.tmp`，linked plugin `dsh-loopautogo 0.4.0`）：
   加载与面板渲染；页面用 mock 创建标准 6 节点计划并立即启动，模型 `mock-ui-model`、Effort `high`，RPC
   `getPlan/getRun` 冻结 `execution` 且 architect requested/applied 一致；标准流程 5/6 到人工验收，

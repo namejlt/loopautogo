@@ -26,10 +26,12 @@
    `git worktree list` 核对；不要把带有凭据的临时环境或日志提交进仓库。
 4. **确认宿主与运行时**：目标为 DSH `0.4.0-rc.2`（已实测）或仍在声明的 0.3 范围（0.3.1 未在本轮以 0.4.0
    插件重测，见兼容矩阵）；Node.js ≥ 22；`engines.dsh` 为 `^0.3.0-rc.5 || ^0.4.0-rc.2`。
-5. **确认安装目标**：优先在 DSH 中按重建后的 0.4.0 `index.json` 安装
-   `git+https://github.com/namejlt/loopautogo.git#<0.4.0 代码提交的 40 位 commit>`；本地开发/验收可用
-   linked plugin 指向版本 `0.4.0` 的目录。**索引尚未重建时，不要假设 Discover 里安装目标已是 0.4.0**
-   （当前旧索引固定 0.3.1，按 PUBLISHING 两步流程刷新后才更新）。
+5. **确认安装目标**：优先在 DSH 中按 0.4.0 `index.json` 安装
+   `git+https://github.com/namejlt/loopautogo.git#af6433a596d3dfd43fa72b9f1fc258a861442b7a`；本地开发/验收
+   可用 linked plugin 指向版本 `0.4.0` 的目录。本轮收尾时 `index.json` 已由 `npm run market:index` 生成
+   （version `0.4.0`、精确 commit `af6433a596d3dfd43fa72b9f1fc258a861442b7a`、engines
+   `^0.3.0-rc.5 || ^0.4.0-rc.2`），但**尚未提交/推送**，tag、push 与 GitHub Release 也尚未执行；在索引
+   推送到远端默认分支前，Discover 可能仍读到旧的 0.3.1 索引，不要假设市场安装目标已自动变成 0.4.0。
 6. **先备份、后升级**：保留 0.3.x 的插件 commit/tag 与数据备份，直到 0.4.0 在隔离 profile 验收完成。
 
 ## 2. 升级步骤（隔离 profile 建议先做）
